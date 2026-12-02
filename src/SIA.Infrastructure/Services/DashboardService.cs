@@ -56,7 +56,11 @@ public class DashboardService : IDashboardService
             CanViewFinancials = ServiceGuard.Has(_currentUser, Policies.ViewReports)
         };
 
-        // 2. KPI Penjualan Bersih (Hari Ini & Bulan Berjalan)
+        var purchasePrices = await _context.Products.IgnoreQueryFilters()
+            .AsNoTracking()
+            .ToDictionaryAsync(p => p.Id, p => p.PurchasePrice, cancellationToken);
+
+        // 2. KPI Penjualan Bersih (Hari Ini & Bulan Berjalan): penjualan - retur - modal (harga beli)
         var todaySales = await _context.Sales.AsNoTracking()
             .Where(s => s.SaleDate >= today && s.SaleDate < tomorrow)
             .Select(s => s.TotalAmount)
@@ -65,9 +69,11 @@ public class DashboardService : IDashboardService
             .Where(r => r.ReturnDate >= today && r.ReturnDate < tomorrow)
             .Select(r => r.TotalAmount)
             .ToListAsync(cancellationToken);
+        var (todaySoldCost, todayReturnedCost) = await GetCostEntriesAsync(today, tomorrow, purchasePrices, cancellationToken);
 
         dto.TodaySaleCount = todaySales.Count;
-        dto.TodayNetSales = todaySales.Sum() - todayReturnAmounts.Sum();
+        dto.TodayNetSales = todaySales.Sum() - todayReturnAmounts.Sum()
+            - (todaySoldCost.Sum(c => c.Amount) - todayReturnedCost.Sum(c => c.Amount));
 
         var monthSales = await _context.Sales.AsNoTracking()
             .Where(s => s.SaleDate >= firstDayOfMonth && s.SaleDate < firstDayOfNextMonth)
@@ -77,9 +83,11 @@ public class DashboardService : IDashboardService
             .Where(r => r.ReturnDate >= firstDayOfMonth && r.ReturnDate < firstDayOfNextMonth)
             .Select(r => r.TotalAmount)
             .ToListAsync(cancellationToken);
+        var (monthSoldCost, monthReturnedCost) = await GetCostEntriesAsync(firstDayOfMonth, firstDayOfNextMonth, purchasePrices, cancellationToken);
 
         dto.MonthSaleCount = monthSales.Count;
-        dto.MonthNetSales = monthSales.Sum() - monthReturnAmounts.Sum();
+        dto.MonthNetSales = monthSales.Sum() - monthReturnAmounts.Sum()
+            - (monthSoldCost.Sum(c => c.Amount) - monthReturnedCost.Sum(c => c.Amount));
 
         // 3. KPI Piutang (Sale dengan RemainingAmount > 0)
         var unpaidSales = await _context.Sales.AsNoTracking()
@@ -127,11 +135,15 @@ public class DashboardService : IDashboardService
         // 6. KPI Keuangan (Khusus Admin & Viewer)
         if (dto.CanViewFinancials)
         {
-            var cashAndBankBalances = await _context.Accounts.AsNoTracking()
-                .Where(a => a.Code == "1-1001" || a.Code == "1-1002")
-                .Select(a => a.Balance)
+            var cashAccounts = await _context.Accounts.AsNoTracking()
+                .Where(a => a.Code == AccountCodes.Cash || a.Code == AccountCodes.Bank)
+                .Select(a => new { a.Code, a.Balance })
                 .ToListAsync(cancellationToken);
-            dto.CashAndBankBalance = cashAndBankBalances.Sum();
+            var cashBal = cashAccounts.Where(a => a.Code == AccountCodes.Cash).Sum(a => a.Balance);
+            var bankBal = cashAccounts.Where(a => a.Code == AccountCodes.Bank).Sum(a => a.Balance);
+            dto.CashBalance = cashBal;
+            dto.BankBalance = bankBal;
+            dto.CashAndBankBalance = cashBal + bankBal;
 
             var incomeResult = await _financialReportService.GetIncomeStatementAsync(
                 firstDayOfMonth, lastDayOfMonth, cancellationToken);
@@ -193,11 +205,44 @@ public class DashboardService : IDashboardService
             .Select(r => new DatedAmount(r.ReturnDate, r.TotalAmount))
             .ToListAsync(cancellationToken);
 
+        var (periodSoldCost, periodReturnedCost) = await GetCostEntriesAsync(periodStart, periodEnd, purchasePrices, cancellationToken);
+
+        dto.PeriodGrossSales = periodSales.Sum(s => s.Amount);
+        dto.PeriodSaleReturns = periodSaleReturns.Sum(r => r.Amount);
+        dto.PeriodNetSoldCost = periodSoldCost.Sum(c => c.Amount) - periodReturnedCost.Sum(c => c.Amount);
+        dto.PeriodNetSales = dto.PeriodGrossSales - dto.PeriodSaleReturns - dto.PeriodNetSoldCost;
+
+        dto.PeriodGrossPurchases = periodPurchases.Sum(p => p.Amount);
+        dto.PeriodPurchaseReturns = periodPurchaseReturns.Sum(r => r.Amount);
+        dto.PeriodNetPurchases = dto.PeriodGrossPurchases - dto.PeriodPurchaseReturns;
+
+        // BuildTrendPoints menghitung NetSales = Sum(sales) - Sum(saleReturns).
+        // Dengan menyisipkan entri modal bertanda negatif (-C_jual pada sales dan -C_retur pada saleReturns),
+        // hasil per periode menjadi: (S - C_jual) - (R - C_retur) = (S - R) - (C_jual - C_retur),
+        // tanpa mengubah signature BuildTrendPoints yang dipakai oleh unit test via reflection.
+        var salesForTrend = periodSales
+            .Concat(periodSoldCost.Select(c => new DatedAmount(c.Date, -c.Amount)))
+            .ToList();
+        var returnsForTrend = periodSaleReturns
+            .Concat(periodReturnedCost.Select(c => new DatedAmount(c.Date, -c.Amount)))
+            .ToList();
+
         dto.TrendPoints = BuildTrendPoints(
-            period, today, periodSales, periodSaleReturns, periodPurchases, periodPurchaseReturns);
+            period, today, salesForTrend, returnsForTrend, periodPurchases, periodPurchaseReturns);
+
+        PopulateTrendBreakdowns(
+            dto.TrendPoints,
+            period,
+            today,
+            periodSales,
+            periodSaleReturns,
+            periodSoldCost,
+            periodReturnedCost,
+            periodPurchases,
+            periodPurchaseReturns);
 
         // 8. Top 5 Produk Aki Terlaris pada Periode Terpilih
-        dto.TopProducts = await BuildTopProductsAsync(periodStart, periodEnd, cancellationToken);
+        dto.TopProducts = await BuildTopProductsAsync(periodStart, periodEnd, purchasePrices, cancellationToken);
 
         // 9. Panel 1: Peringatan Stok Minimum (Top 10 terendah)
         dto.LowStockAlerts = await _context.Products.AsNoTracking()
@@ -341,27 +386,63 @@ public class DashboardService : IDashboardService
         IReadOnlyList<DatedAmount> purchases,
         IReadOnlyList<DatedAmount> purchaseReturns)
     {
-        var points = new List<DashboardTrendPointDto>();
+        var ranges = GetPeriodRanges(period, today);
+        var points = new List<DashboardTrendPointDto>(ranges.Count);
+
+        foreach (var (start, end, label) in ranges)
+        {
+            var netSales = sales.Where(s => s.Date >= start && s.Date < end).Sum(s => s.Amount)
+                         - saleReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
+            var netPurchases = purchases.Where(p => p.Date >= start && p.Date < end).Sum(p => p.Amount)
+                             - purchaseReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
+
+            points.Add(new DashboardTrendPointDto
+            {
+                Label = label,
+                NetSales = netSales,
+                NetPurchases = netPurchases
+            });
+        }
+
+        return points;
+    }
+
+    private static void PopulateTrendBreakdowns(
+        IReadOnlyList<DashboardTrendPointDto> points,
+        DashboardTrendPeriod period,
+        DateTime today,
+        IReadOnlyList<DatedAmount> grossSales,
+        IReadOnlyList<DatedAmount> saleReturns,
+        IReadOnlyList<DatedAmount> soldCost,
+        IReadOnlyList<DatedAmount> returnedCost,
+        IReadOnlyList<DatedAmount> grossPurchases,
+        IReadOnlyList<DatedAmount> purchaseReturns)
+    {
+        var ranges = GetPeriodRanges(period, today);
+        for (int idx = 0; idx < ranges.Count && idx < points.Count; idx++)
+        {
+            var (start, end, _) = ranges[idx];
+            var point = points[idx];
+
+            point.GrossSales = grossSales.Where(s => s.Date >= start && s.Date < end).Sum(s => s.Amount);
+            point.SaleReturns = saleReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
+            point.NetSoldCost = soldCost.Where(c => c.Date >= start && c.Date < end).Sum(c => c.Amount)
+                              - returnedCost.Where(c => c.Date >= start && c.Date < end).Sum(c => c.Amount);
+            point.GrossPurchases = grossPurchases.Where(p => p.Date >= start && p.Date < end).Sum(p => p.Amount);
+            point.PurchaseReturns = purchaseReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
+        }
+    }
+
+    private static List<(DateTime Start, DateTime End, string Label)> GetPeriodRanges(DashboardTrendPeriod period, DateTime today)
+    {
+        var ranges = new List<(DateTime Start, DateTime End, string Label)>();
 
         if (period == DashboardTrendPeriod.Last7Days)
         {
             for (int i = 6; i >= 0; i--)
             {
                 var day = today.AddDays(-i);
-                var nextDay = day.AddDays(1);
-                var label = day.ToString("dd/MM");
-
-                var netSales = sales.Where(s => s.Date >= day && s.Date < nextDay).Sum(s => s.Amount)
-                             - saleReturns.Where(r => r.Date >= day && r.Date < nextDay).Sum(r => r.Amount);
-                var netPurchases = purchases.Where(p => p.Date >= day && p.Date < nextDay).Sum(p => p.Amount)
-                                 - purchaseReturns.Where(r => r.Date >= day && r.Date < nextDay).Sum(r => r.Amount);
-
-                points.Add(new DashboardTrendPointDto
-                {
-                    Label = label,
-                    NetSales = netSales,
-                    NetPurchases = netPurchases
-                });
+                ranges.Add((day, day.AddDays(1), day.ToString("dd/MM")));
             }
         }
         else if (period == DashboardTrendPeriod.ThisMonth)
@@ -384,18 +465,7 @@ public class DashboardService : IDashboardService
             {
                 var start = new DateTime(today.Year, today.Month, w.Start);
                 var end = new DateTime(today.Year, today.Month, w.End).AddDays(1);
-
-                var netSales = sales.Where(s => s.Date >= start && s.Date < end).Sum(s => s.Amount)
-                             - saleReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
-                var netPurchases = purchases.Where(p => p.Date >= start && p.Date < end).Sum(p => p.Amount)
-                                 - purchaseReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
-
-                points.Add(new DashboardTrendPointDto
-                {
-                    Label = w.Label,
-                    NetSales = netSales,
-                    NetPurchases = netPurchases
-                });
+                ranges.Add((start, end, w.Label));
             }
         }
         else // ThisYear
@@ -404,32 +474,48 @@ public class DashboardService : IDashboardService
             for (int m = 1; m <= 12; m++)
             {
                 var start = new DateTime(today.Year, m, 1);
-                var end = start.AddMonths(1);
-
-                var netSales = sales.Where(s => s.Date >= start && s.Date < end).Sum(s => s.Amount)
-                             - saleReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
-                var netPurchases = purchases.Where(p => p.Date >= start && p.Date < end).Sum(p => p.Amount)
-                                 - purchaseReturns.Where(r => r.Date >= start && r.Date < end).Sum(r => r.Amount);
-
-                points.Add(new DashboardTrendPointDto
-                {
-                    Label = monthLabels[m - 1],
-                    NetSales = netSales,
-                    NetPurchases = netPurchases
-                });
+                ranges.Add((start, start.AddMonths(1), monthLabels[m - 1]));
             }
         }
 
-        return points;
+        return ranges;
+    }
+
+    private async Task<(List<DatedAmount> SoldCost, List<DatedAmount> ReturnedCost)> GetCostEntriesAsync(
+        DateTime start,
+        DateTime endExclusive,
+        IReadOnlyDictionary<int, decimal> prices,
+        CancellationToken cancellationToken)
+    {
+        var soldDetails = await _context.SaleDetails.AsNoTracking()
+            .Where(d => !d.Sale.IsDeleted && d.Sale.SaleDate >= start && d.Sale.SaleDate < endExclusive)
+            .Select(d => new { d.Sale.SaleDate, d.ProductId, d.Quantity })
+            .ToListAsync(cancellationToken);
+
+        var soldCost = soldDetails
+            .Select(d => new DatedAmount(d.SaleDate, d.Quantity * prices.GetValueOrDefault(d.ProductId)))
+            .ToList();
+
+        var returnedDetails = await _context.SaleReturnDetails.AsNoTracking()
+            .Where(d => !d.SaleReturn.IsDeleted && d.SaleReturn.ReturnDate >= start && d.SaleReturn.ReturnDate < endExclusive)
+            .Select(d => new { d.SaleReturn.ReturnDate, d.ProductId, d.Quantity })
+            .ToListAsync(cancellationToken);
+
+        var returnedCost = returnedDetails
+            .Select(d => new DatedAmount(d.ReturnDate, d.Quantity * prices.GetValueOrDefault(d.ProductId)))
+            .ToList();
+
+        return (soldCost, returnedCost);
     }
 
     private async Task<List<TopProductDto>> BuildTopProductsAsync(
         DateTime periodStart,
         DateTime periodEnd,
+        IReadOnlyDictionary<int, decimal> prices,
         CancellationToken cancellationToken)
     {
         var saleDetails = await _context.SaleDetails.AsNoTracking()
-            .Where(d => d.Sale.SaleDate >= periodStart && d.Sale.SaleDate < periodEnd)
+            .Where(d => !d.Sale.IsDeleted && d.Sale.SaleDate >= periodStart && d.Sale.SaleDate < periodEnd)
             .Select(d => new
             {
                 d.ProductId,
@@ -442,7 +528,7 @@ public class DashboardService : IDashboardService
             .ToListAsync(cancellationToken);
 
         var returnDetails = await _context.SaleReturnDetails.AsNoTracking()
-            .Where(d => d.SaleReturn.ReturnDate >= periodStart && d.SaleReturn.ReturnDate < periodEnd)
+            .Where(d => !d.SaleReturn.IsDeleted && d.SaleReturn.ReturnDate >= periodStart && d.SaleReturn.ReturnDate < periodEnd)
             .Select(d => new
             {
                 d.ProductId,
@@ -465,7 +551,8 @@ public class DashboardService : IDashboardService
 
             var grossRevenue = pSales.Sum(d => d.Subtotal);
             var returnRevenue = pReturns.Sum(d => d.Subtotal);
-            var netRevenue = grossRevenue - returnRevenue;
+            var netCost = netQty * prices.GetValueOrDefault(pid);
+            var netRevenue = grossRevenue - returnRevenue - netCost;
 
             if (netQty > 0)
             {

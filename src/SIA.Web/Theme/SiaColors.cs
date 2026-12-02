@@ -9,8 +9,8 @@ namespace SIA.Web.Theme;
 public static class SiaColors
 {
     // Hijau (50%)
-    /// <summary>Hijau utama desain Figma: latar halaman dan item menu aktif (disetujui pemilik proyek).</summary>
-    public const string Green = "#8FE388";
+    /// <summary>Hijau utama: latar halaman dan login (#5CCE52, permintaan pemilik proyek).</summary>
+    public const string Green = "#5CCE52";
     /// <summary>Hijau muda: latar alternatif lembut.</summary>
     public const string GreenLight = "#BBF7D0";
     /// <summary>Aksen: chip, ikon drawer, teks kontras di atas hitam.</summary>

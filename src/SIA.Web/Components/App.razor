@@ -1,3 +1,5 @@
+@inject IWebHostEnvironment Env
+
 <!DOCTYPE html>
 <html lang="id">
 
@@ -6,8 +8,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
     <link rel="stylesheet" href="_content/MudBlazor/MudBlazor.min.css" />
-    <link rel="stylesheet" href="app.css" />
-    <link rel="stylesheet" href="css/print.css" />
+    <link rel="stylesheet" href="@VersionedHref("app.css")" />
+    <link rel="stylesheet" href="@VersionedHref("css/print.css")" />
     <link rel="stylesheet" href="SIA.Web.styles.css" />
     <link rel="icon" type="image/png" href="favicon.png" />
     <HeadOutlet @rendermode="RenderModeForPage" />
@@ -33,4 +35,10 @@
         StaticPaths.Any(p => HttpContext.Request.Path.StartsWithSegments(p, StringComparison.OrdinalIgnoreCase))
             ? null
             : InteractiveServer;
+
+    private string VersionedHref(string relativePath)
+    {
+        var file = Env.WebRootFileProvider.GetFileInfo(relativePath);
+        return file.Exists ? $"{relativePath}?v={file.LastModified.UtcTicks:x}" : relativePath;
+    }
 }

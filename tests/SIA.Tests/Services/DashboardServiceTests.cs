@@ -98,6 +98,8 @@ public class DashboardServiceTests : IDisposable
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Value);
         Assert.False(result.Value.CanViewFinancials);
+        Assert.Null(result.Value.CashBalance);
+        Assert.Null(result.Value.BankBalance);
         Assert.Null(result.Value.CashAndBankBalance);
         Assert.Null(result.Value.CurrentMonthNetIncome);
         Assert.Null(result.Value.CurrentMonthRevenue);
@@ -118,6 +120,8 @@ public class DashboardServiceTests : IDisposable
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Value);
         Assert.True(result.Value.CanViewFinancials);
+        Assert.Equal(12_500_000m, result.Value.CashBalance);
+        Assert.Equal(35_000_000m, result.Value.BankBalance);
         Assert.Equal(47_500_000m, result.Value.CashAndBankBalance); // 12.5M + 35M
         Assert.Equal(6_000_000m, result.Value.CurrentMonthNetIncome);
         Assert.Equal(20_500_000m, result.Value.CurrentMonthRevenue);
@@ -252,6 +256,180 @@ public class DashboardServiceTests : IDisposable
         // Bulan Ini: (2.550.000 + 1.000.000) - 250.000 = 3.300.000
         Assert.Equal(3, result.Value.MonthSaleCount);
         Assert.Equal(3_300_000m, result.Value.MonthNetSales);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_NetSales_DeductsCostOfGoods_FromKpiAndTrend()
+    {
+        await SeedBaseDataAsync();
+        var today = DateTime.Today;
+
+        await using (var context = _db.CreateContext())
+        {
+            // Penjualan Produk 1 (PurchasePrice = 700.000): 2 unit @ 850.000 = 1.700.000
+            var sale = new Sale
+            {
+                InvoiceNumber = "INV-COST-01",
+                SaleDate = today.AddHours(10),
+                CustomerId = 1,
+                UserId = "user-test",
+                TotalAmount = 1_700_000m,
+                PaidAmount = 1_700_000m,
+                RemainingAmount = 0m,
+                PaymentMethod = PaymentMethod.Cash,
+                PaymentStatus = PaymentStatus.Paid
+            };
+            context.Sales.Add(sale);
+            await context.SaveChangesAsync();
+
+            context.SaleDetails.Add(new SaleDetail
+            {
+                SaleId = sale.Id,
+                ProductId = 1,
+                Quantity = 2,
+                UnitPrice = 850_000m,
+                Subtotal = 1_700_000m
+            });
+
+            // Retur Penjualan Produk 1: 1 unit @ 850.000 = 850.000
+            var saleReturn = new SaleReturn
+            {
+                ReturnNumber = "SRT-COST-01",
+                ReturnDate = today.AddHours(15),
+                SaleId = sale.Id,
+                UserId = "user-test",
+                TotalAmount = 850_000m
+            };
+            context.SaleReturns.Add(saleReturn);
+            await context.SaveChangesAsync();
+
+            context.SaleReturnDetails.Add(new SaleReturnDetail
+            {
+                SaleReturnId = saleReturn.Id,
+                ProductId = 1,
+                Quantity = 1,
+                UnitPrice = 850_000m,
+                Subtotal = 850_000m
+            });
+
+            await context.SaveChangesAsync();
+        }
+
+        var service = CreateService(TestUser.InRole(Roles.Admin));
+        var result = await service.GetSummaryAsync(DashboardTrendPeriod.Last7Days);
+
+        Assert.True(result.IsSuccess);
+        // Penjualan Bersih = (1.700.000 - 850.000) - ((2 - 1) * 700.000) = 150.000
+        Assert.Equal(150_000m, result.Value.TodayNetSales);
+        Assert.Equal(150_000m, result.Value.MonthNetSales);
+        Assert.Equal(150_000m, result.Value.TrendPoints.Last().NetSales);
+    }
+
+    [Fact]
+    public async Task GetSummaryAsync_PopulatesPeriodSummaryAndTrendBreakdowns_IncludingNegativeMargin()
+    {
+        await SeedBaseDataAsync();
+        var today = DateTime.Today;
+
+        await using (var context = _db.CreateContext())
+        {
+            // Produk 1 (PurchasePrice = 700.000) dijual di bawah modal: 2 unit @ 500.000 = 1.000.000
+            var sale = new Sale
+            {
+                InvoiceNumber = "INV-NEG-MARGIN-01",
+                SaleDate = today.AddHours(9),
+                CustomerId = 1,
+                UserId = "user-test",
+                TotalAmount = 1_000_000m,
+                PaidAmount = 1_000_000m,
+                RemainingAmount = 0m,
+                PaymentMethod = PaymentMethod.Cash,
+                PaymentStatus = PaymentStatus.Paid
+            };
+            context.Sales.Add(sale);
+            await context.SaveChangesAsync();
+
+            context.SaleDetails.Add(new SaleDetail
+            {
+                SaleId = sale.Id,
+                ProductId = 1,
+                Quantity = 2,
+                UnitPrice = 500_000m,
+                Subtotal = 1_000_000m
+            });
+
+            // Retur Penjualan: 1 unit @ 500.000 = 500.000 (sisa terjual bersih = 1 unit, modal = 700.000)
+            var saleReturn = new SaleReturn
+            {
+                ReturnNumber = "SRT-NEG-MARGIN-01",
+                ReturnDate = today.AddHours(11),
+                SaleId = sale.Id,
+                UserId = "user-test",
+                TotalAmount = 500_000m
+            };
+            context.SaleReturns.Add(saleReturn);
+            await context.SaveChangesAsync();
+
+            context.SaleReturnDetails.Add(new SaleReturnDetail
+            {
+                SaleReturnId = saleReturn.Id,
+                ProductId = 1,
+                Quantity = 1,
+                UnitPrice = 500_000m,
+                Subtotal = 500_000m
+            });
+
+            // PO Received = 5.000.000 dan Retur Pembelian = 2.000.000
+            var poReceived = new PurchaseOrder
+            {
+                PONumber = "PO-BRK-01",
+                OrderDate = today.AddHours(10),
+                SupplierId = 1,
+                UserId = "user-test",
+                TotalAmount = 5_000_000m,
+                PaidAmount = 5_000_000m,
+                RemainingAmount = 0m,
+                Status = PurchaseOrderStatus.Received,
+                PaymentStatus = PaymentStatus.Paid
+            };
+            context.PurchaseOrders.Add(poReceived);
+            await context.SaveChangesAsync();
+
+            context.PurchaseReturns.Add(new PurchaseReturn
+            {
+                ReturnNumber = "PRT-BRK-01",
+                ReturnDate = today.AddHours(12),
+                PurchaseOrderId = poReceived.Id,
+                UserId = "user-test",
+                TotalAmount = 2_000_000m
+            });
+
+            await context.SaveChangesAsync();
+        }
+
+        var service = CreateService(TestUser.InRole(Roles.Admin));
+        var result = await service.GetSummaryAsync(DashboardTrendPeriod.Last7Days);
+
+        Assert.True(result.IsSuccess);
+        var summary = result.Value!;
+
+        Assert.Equal(1_000_000m, summary.PeriodGrossSales);
+        Assert.Equal(500_000m, summary.PeriodSaleReturns);
+        Assert.Equal(700_000m, summary.PeriodNetSoldCost);
+        Assert.Equal(-200_000m, summary.PeriodNetSales);
+
+        Assert.Equal(5_000_000m, summary.PeriodGrossPurchases);
+        Assert.Equal(2_000_000m, summary.PeriodPurchaseReturns);
+        Assert.Equal(3_000_000m, summary.PeriodNetPurchases);
+
+        var todayPoint = summary.TrendPoints.Last();
+        Assert.Equal(1_000_000m, todayPoint.GrossSales);
+        Assert.Equal(500_000m, todayPoint.SaleReturns);
+        Assert.Equal(700_000m, todayPoint.NetSoldCost);
+        Assert.Equal(-200_000m, todayPoint.NetSales);
+        Assert.Equal(5_000_000m, todayPoint.GrossPurchases);
+        Assert.Equal(2_000_000m, todayPoint.PurchaseReturns);
+        Assert.Equal(3_000_000m, todayPoint.NetPurchases);
     }
 
     #endregion
@@ -511,16 +689,18 @@ public class DashboardServiceTests : IDisposable
         Assert.Equal(2, result.Value.TopProducts.Count);
 
         // Produk 1 harus paling atas karena Net Qty = 2
+        // NetRevenue = (2.550.000 - 850.000) - (2 * 700.000) = 300.000
         var top1 = result.Value.TopProducts[0];
         Assert.Equal(1, top1.ProductId);
         Assert.Equal(2, top1.NetQuantitySold);
-        Assert.Equal(1_700_000m, top1.NetRevenue);
+        Assert.Equal(300_000m, top1.NetRevenue);
 
         // Produk 2 Net Qty = 1
+        // NetRevenue = 260.000 - (1 * 200.000) = 60.000
         var top2 = result.Value.TopProducts[1];
         Assert.Equal(2, top2.ProductId);
         Assert.Equal(1, top2.NetQuantitySold);
-        Assert.Equal(260_000m, top2.NetRevenue);
+        Assert.Equal(60_000m, top2.NetRevenue);
 
         // Share: Total Qty = 3. Top 1: 2/3 = 66.7%, Top 2: 1/3 = 33.3%
         Assert.Equal(66.7, top1.SharePercentage);

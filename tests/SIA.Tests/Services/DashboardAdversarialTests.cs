@@ -83,6 +83,8 @@ public class DashboardAdversarialTests : IDisposable
         Assert.False(result.Value.CanViewFinancials);
 
         // Strict data masking: All financial properties must be null
+        Assert.Null(result.Value.CashBalance);
+        Assert.Null(result.Value.BankBalance);
         Assert.Null(result.Value.CashAndBankBalance);
         Assert.Null(result.Value.CurrentMonthNetIncome);
         Assert.Null(result.Value.CurrentMonthRevenue);

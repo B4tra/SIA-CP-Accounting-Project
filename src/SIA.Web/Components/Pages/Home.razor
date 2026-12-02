@@ -1,5 +1,6 @@
 @page "/"
 @attribute [Authorize]
+@using System.Globalization
 @using SIA.Application.DTOs.Reporting
 @using SIA.Application.DTOs.Sales
 @using SIA.Application.DTOs.Purchasing
@@ -192,6 +193,9 @@
                                     <MudIcon Icon="@Icons.Material.Outlined.AccountBalance" Color="Color.Primary" Size="Size.Small" />
                                 </div>
                                 <MudText Typo="Typo.h5" Class="font-weight-bold">@Display.Rupiah(_summary.CashAndBankBalance ?? 0m)</MudText>
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary mt-1 d-block">
+                                    Kas: <strong>@Display.Rupiah(_summary.CashBalance ?? 0m)</strong> • Bank: <strong>@Display.Rupiah(_summary.BankBalance ?? 0m)</strong>
+                                </MudText>
                             </div>
                             <div class="d-flex align-center justify-space-between mt-3 pt-2 border-t">
                                 <MudText Typo="Typo.caption" Class="mud-text-secondary">Kas (1-1001) & Bank (1-1002)</MudText>
@@ -232,7 +236,7 @@
                             <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-4">
                                 <div>
                                     <MudText Typo="Typo.subtitle1" Class="font-weight-bold">Tren Penjualan vs Pembelian</MudText>
-                                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Perbandingan nilai bersih setelah retur transaksi.</MudText>
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Penjualan bersih = penjualan − retur − modal (harga beli); pembelian = PO diterima − retur pembelian.</MudText>
                                 </div>
                                 <div class="d-flex gap-1">
                                     <MudButton Variant="@(_selectedPeriod == DashboardTrendPeriod.Last7Days ? Variant.Filled : Variant.Outlined)"
@@ -247,7 +251,7 @@
                                 </div>
                             </div>
 
-                            @if (_chartSeries.Count == 0 || _xAxisLabels.Length == 0)
+                            @if (_summary.TrendPoints.Count == 0)
                             {
                                 <div class="pa-12 text-center">
                                     <MudText Typo="Typo.body2" Class="mud-text-secondary">Belum ada data transaksi pada periode ini.</MudText>
@@ -255,18 +259,169 @@
                             }
                             else
                             {
-                                <MudChart ChartType="ChartType.Bar" ChartSeries="@_chartSeries" XAxisLabels="@_xAxisLabels"
-                                          Width="100%" Height="300px" ChartOptions="@_chartOptions" />
+                                var pendingPoTotal = _summary.DraftPoCount + _summary.ApprovedPoCount;
+                                var hasNoActivity = _summary.PeriodGrossSales == 0m
+                                    && _summary.PeriodSaleReturns == 0m
+                                    && _summary.PeriodGrossPurchases == 0m
+                                    && _summary.PeriodPurchaseReturns == 0m;
+
+                                <div class="sia-period-summary">
+                                    <div class="sia-period-box">
+                                        <div class="d-flex align-center justify-space-between gap-2 mb-1">
+                                            <MudText Typo="Typo.caption" Class="mud-text-secondary font-weight-bold">
+                                                Penjualan Bersih (@PeriodLabel)
+                                            </MudText>
+                                            @if (_summary.PeriodNetSales > 0m)
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" Class="ma-0 px-2 font-weight-bold">
+                                                    Untung
+                                                </MudChip>
+                                            }
+                                            else if (_summary.PeriodNetSales < 0m)
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Filled" Class="ma-0 px-2 font-weight-bold">
+                                                    Rugi (Di Bawah Modal)
+                                                </MudChip>
+                                            }
+                                            else
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="Color.Default" Variant="Variant.Outlined" Class="ma-0 px-2">
+                                                    Impas / Rp 0
+                                                </MudChip>
+                                            }
+                                        </div>
+                                        <MudText Typo="Typo.subtitle1" Class="font-weight-bold"
+                                                 Color="@(_summary.PeriodNetSales > 0m ? Color.Success : (_summary.PeriodNetSales < 0m ? Color.Error : Color.Default))">
+                                            @Display.Rupiah(_summary.PeriodNetSales)
+                                        </MudText>
+                                        <div class="sia-period-breakdown">
+                                            Omzet: @Display.Rupiah(_summary.PeriodGrossSales) • Retur: @Display.Rupiah(_summary.PeriodSaleReturns) • Modal: @Display.Rupiah(_summary.PeriodNetSoldCost)
+                                        </div>
+                                    </div>
+
+                                    <div class="sia-period-box">
+                                        <div class="d-flex align-center justify-space-between gap-2 mb-1">
+                                            <MudText Typo="Typo.caption" Class="mud-text-secondary font-weight-bold">
+                                                Pembelian Diterima (@PeriodLabel)
+                                            </MudText>
+                                            @if (pendingPoTotal > 0)
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined" Class="ma-0 px-2">
+                                                    @pendingPoTotal PO belum diterima
+                                                </MudChip>
+                                            }
+                                        </div>
+                                        <MudText Typo="Typo.subtitle1" Class="font-weight-bold">
+                                            @Display.Rupiah(_summary.PeriodNetPurchases)
+                                        </MudText>
+                                        <div class="sia-period-breakdown">
+                                            PO Diterima: @Display.Rupiah(_summary.PeriodGrossPurchases) • Retur Beli: @Display.Rupiah(_summary.PeriodPurchaseReturns)
+                                        </div>
+                                    </div>
+                                </div>
+
+                                @if (hasNoActivity)
+                                {
+                                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+                                        Belum ada transaksi penjualan atau PO berstatus Diterima pada rentang periode ini. Pilih 'Bulan Ini' atau 'Tahun Ini' untuk melihat riwayat periode lainnya.
+                                    </MudAlert>
+                                }
+
+                                <div class="sia-bar-chart @(_selectedPeriod == DashboardTrendPeriod.ThisYear ? "sia-bar-chart--dense" : "")">
+                                    <div class="sia-bar-chart-yaxis">
+                                        @foreach (var tick in _chartTicks)
+                                        {
+                                            <span class="sia-bar-chart-ytick @(tick.Value < 0m ? "sia-bar-chart-ytick--neg" : "")"
+                                                  style="bottom:@FmtPct(tick.BottomPct)">@RupiahCompact(tick.Value)</span>
+                                        }
+                                    </div>
+                                    <div class="sia-bar-chart-plot">
+                                        @foreach (var tick in _chartTicks)
+                                        {
+                                            <div class="sia-bar-gridline @(tick.IsZero ? "sia-bar-gridline--zero" : "")"
+                                                 style="bottom:@FmtPct(tick.BottomPct)"></div>
+                                        }
+                                        <div class="sia-bar-groups">
+                                            @foreach (var p in _summary.TrendPoints)
+                                            {
+                                                <div class="sia-bar-group">
+                                                    <div class="sia-bar-pair">
+                                                        @foreach (var bar in new[]
+                                                        {
+                                                            (Value: p.NetSales, PositiveClass: "sia-bar-sales", IsSales: true),
+                                                            (Value: p.NetPurchases, PositiveClass: "sia-bar-purchases", IsSales: false)
+                                                        })
+                                                        {
+                                                            <MudTooltip Color="Color.Dark" Arrow="true" Placement="Placement.Top">
+                                                                <ChildContent>
+                                                                    <div class="sia-bar-col">
+                                                                        @if (bar.Value >= 0m)
+                                                                        {
+                                                                            <div class="sia-bar-zone-pos" style="bottom:@FmtPct(_zeroPct); height:@FmtPct(100m - _zeroPct)">
+                                                                                @if (bar.Value > 0m)
+                                                                                {
+                                                                                    <span class="sia-bar-value">@RupiahCompact(bar.Value)</span>
+                                                                                    <div class="sia-bar @bar.PositiveClass" style="height:@PosBarPct(bar.Value)"></div>
+                                                                                }
+                                                                                else
+                                                                                {
+                                                                                    <div class="sia-bar-zero"></div>
+                                                                                }
+                                                                            </div>
+                                                                        }
+                                                                        else
+                                                                        {
+                                                                            <div class="sia-bar-zone-neg" style="top:@FmtPct(100m - _zeroPct); height:@FmtPct(_zeroPct)">
+                                                                                <div class="sia-bar sia-bar-negative" style="height:@NegBarPct(bar.Value)"></div>
+                                                                                <span class="sia-bar-value sia-bar-value--negative">@RupiahCompact(bar.Value)</span>
+                                                                            </div>
+                                                                        }
+                                                                    </div>
+                                                                </ChildContent>
+                                                                <TooltipContent>
+                                                                    @if (bar.IsSales)
+                                                                    {
+                                                                        <div class="sia-chart-tooltip">
+                                                                            <div class="sia-chart-tooltip-title">Penjualan Bersih (@p.Label)</div>
+                                                                            <div class="sia-chart-tooltip-row"><span>Omzet Kotor:</span><span>@Display.Rupiah(p.GrossSales)</span></div>
+                                                                            <div class="sia-chart-tooltip-row"><span>Retur Jual:</span><span>-@Display.Rupiah(p.SaleReturns)</span></div>
+                                                                            <div class="sia-chart-tooltip-row"><span>Modal (HPP):</span><span>-@Display.Rupiah(p.NetSoldCost)</span></div>
+                                                                            <div class="sia-chart-tooltip-total"><span>Penjualan Bersih:</span><span>@Display.Rupiah(p.NetSales)</span></div>
+                                                                        </div>
+                                                                    }
+                                                                    else
+                                                                    {
+                                                                        <div class="sia-chart-tooltip">
+                                                                            <div class="sia-chart-tooltip-title">Pembelian Diterima (@p.Label)</div>
+                                                                            <div class="sia-chart-tooltip-row"><span>PO Diterima:</span><span>@Display.Rupiah(p.GrossPurchases)</span></div>
+                                                                            <div class="sia-chart-tooltip-row"><span>Retur Beli:</span><span>-@Display.Rupiah(p.PurchaseReturns)</span></div>
+                                                                            <div class="sia-chart-tooltip-total"><span>Pembelian Bersih:</span><span>@Display.Rupiah(p.NetPurchases)</span></div>
+                                                                        </div>
+                                                                    }
+                                                                </TooltipContent>
+                                                            </MudTooltip>
+                                                        }
+                                                    </div>
+                                                    <span class="sia-bar-xlabel">@p.Label</span>
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                </div>
                             }
                         </div>
-                        <div class="d-flex align-center justify-space-between mt-2 pt-2 border-t">
-                            <div class="d-flex align-center gap-3">
+                        <div class="d-flex flex-wrap align-center justify-space-between gap-2 mt-2 pt-2 border-t">
+                            <div class="d-flex flex-wrap align-center gap-3">
                                 <div class="d-flex align-center gap-1">
-                                    <span style="display:inline-block; width:12px; height:12px; border-radius:2px; background-color:@SiaColors.GreenStrong;"></span>
-                                    <MudText Typo="Typo.caption">Penjualan Bersih</MudText>
+                                    <span class="sia-legend-swatch sia-legend-sales"></span>
+                                    <MudText Typo="Typo.caption">Penjualan Bersih (+)</MudText>
                                 </div>
                                 <div class="d-flex align-center gap-1">
-                                    <span style="display:inline-block; width:12px; height:12px; border-radius:2px; background-color:@SiaColors.Black;"></span>
+                                    <span class="sia-legend-swatch sia-legend-negative"></span>
+                                    <MudText Typo="Typo.caption">Penjualan Rugi (−)</MudText>
+                                </div>
+                                <div class="d-flex align-center gap-1">
+                                    <span class="sia-legend-swatch sia-legend-purchases"></span>
                                     <MudText Typo="Typo.caption">Pembelian Diterima</MudText>
                                 </div>
                             </div>
@@ -632,12 +787,18 @@
     private bool _canInputJournal;
     private bool _canViewReports;
 
-    private List<ChartSeries> _chartSeries = new();
-    private string[] _xAxisLabels = Array.Empty<string>();
-    private readonly ChartOptions _chartOptions = new()
+    private sealed record ChartTick(decimal Value, decimal BottomPct, bool IsZero);
+
+    private List<ChartTick> _chartTicks = new();
+    private decimal _zeroPct;
+    private decimal _posMax;
+    private decimal _negMax;
+
+    private string PeriodLabel => _selectedPeriod switch
     {
-        ChartPalette = new[] { SiaColors.GreenStrong, SiaColors.Black },
-        YAxisFormat = "N0"
+        DashboardTrendPeriod.Last7Days => "7 Hari Terakhir",
+        DashboardTrendPeriod.ThisMonth => "Bulan Ini",
+        _ => "Tahun Ini"
     };
 
     protected override async Task OnInitializedAsync()
@@ -683,17 +844,94 @@
     {
         if (_summary is null || _summary.TrendPoints.Count == 0)
         {
-            _xAxisLabels = Array.Empty<string>();
-            _chartSeries = new List<ChartSeries>();
+            _chartTicks = new List<ChartTick>();
+            _zeroPct = 0m;
+            _posMax = 0m;
+            _negMax = 0m;
             return;
         }
 
-        _xAxisLabels = _summary.TrendPoints.Select(p => p.Label).ToArray();
-        _chartSeries = new List<ChartSeries>
+        var values = _summary.TrendPoints
+            .SelectMany(p => new[] { p.NetSales, p.NetPurchases })
+            .ToList();
+
+        var rawMax = Math.Max(0m, values.DefaultIfEmpty(0m).Max());
+        var rawMin = Math.Min(0m, values.DefaultIfEmpty(0m).Min());
+
+        decimal step;
+        int posSteps;
+        int negSteps;
+
+        if (rawMin == 0m)
         {
-            new() { Name = "Penjualan Bersih", Data = _summary.TrendPoints.Select(p => (double)p.NetSales).ToArray() },
-            new() { Name = "Pembelian Diterima", Data = _summary.TrendPoints.Select(p => (double)p.NetPurchases).ToArray() }
+            step = rawMax <= 0m ? 250_000m : NiceStep((double)rawMax / 4.0);
+            posSteps = 4;
+            negSteps = 0;
+        }
+        else
+        {
+            var span = rawMax - rawMin;
+            step = NiceStep((double)span / 4.0);
+            posSteps = rawMax > 0m ? Math.Max(1, (int)Math.Ceiling((double)(rawMax / step))) : 1;
+            negSteps = Math.Max(1, (int)Math.Ceiling((double)(Math.Abs(rawMin) / step)));
+            if (Math.Abs(rawMin) > step * negSteps * 0.78m)
+                negSteps++;
+        }
+
+        var totalSteps = posSteps + negSteps;
+        _zeroPct = (decimal)negSteps / totalSteps * 100m;
+        _posMax = step * posSteps;
+        _negMax = step * negSteps;
+
+        _chartTicks = new List<ChartTick>(totalSteps + 1);
+        for (var i = -negSteps; i <= posSteps; i++)
+        {
+            var val = i * step;
+            var bottomPct = (decimal)(i + negSteps) / totalSteps * 100m;
+            _chartTicks.Add(new ChartTick(val, bottomPct, i == 0));
+        }
+    }
+
+    private static decimal NiceStep(double raw)
+    {
+        if (raw <= 0) return 250_000m;
+        var exp = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+        var f = raw / exp;
+        var nice = f <= 1 ? 1.0
+            : f <= 2 ? 2.0
+            : f <= 2.5 ? 2.5
+            : f <= 5 ? 5.0
+            : 10.0;
+        return (decimal)(nice * exp);
+    }
+
+    private static string RupiahCompact(decimal v)
+    {
+        var prefix = v < 0m ? "-" : string.Empty;
+        var abs = Math.Abs(v);
+        var body = abs switch
+        {
+            >= 1_000_000_000m => $"{(abs / 1_000_000_000m).ToString("0.#", Display.Culture)} M",
+            >= 1_000_000m => $"{(abs / 1_000_000m).ToString("0.#", Display.Culture)} jt",
+            >= 1_000m => $"{(abs / 1_000m).ToString("0.#", Display.Culture)} rb",
+            _ => abs.ToString("0", Display.Culture)
         };
+        return $"{prefix}Rp {body}";
+    }
+
+    private static string FmtPct(decimal pct) =>
+        $"{pct.ToString("0.##", CultureInfo.InvariantCulture)}%";
+
+    private string PosBarPct(decimal value)
+    {
+        if (_posMax <= 0m || value <= 0m) return "0%";
+        return FmtPct(Math.Min(100m, value / _posMax * 100m));
+    }
+
+    private string NegBarPct(decimal value)
+    {
+        if (_negMax <= 0m || value >= 0m) return "0%";
+        return FmtPct(Math.Min(100m, Math.Abs(value) / _negMax * 100m));
     }
 
     private async Task RecordOutstandingPaymentAsync(OutstandingDto item)

@@ -28,8 +28,23 @@ public class DashboardTrendPointDto
     /// <summary>Label sumbu X, mis. "01/11", "Nov", "Senin".</summary>
     public string Label { get; set; } = string.Empty;
 
-    /// <summary>Nominal penjualan bersih (penjualan dikurangi retur penjualan) pada titik waktu ini.</summary>
+    /// <summary>Total omzet penjualan kotor pada titik waktu ini.</summary>
+    public decimal GrossSales { get; set; }
+
+    /// <summary>Total nilai retur penjualan pada titik waktu ini.</summary>
+    public decimal SaleReturns { get; set; }
+
+    /// <summary>Modal bersih barang terjual (biaya harga beli penjualan dikurangi biaya harga beli retur) pada titik waktu ini.</summary>
+    public decimal NetSoldCost { get; set; }
+
+    /// <summary>Nominal penjualan bersih (penjualan − retur penjualan − modal [harga beli × qty bersih]) pada titik waktu ini.</summary>
     public decimal NetSales { get; set; }
+
+    /// <summary>Total nilai PO berstatus Received pada titik waktu ini.</summary>
+    public decimal GrossPurchases { get; set; }
+
+    /// <summary>Total nilai retur pembelian pada titik waktu ini.</summary>
+    public decimal PurchaseReturns { get; set; }
 
     /// <summary>Nominal pembelian diterima bersih (PO diterima dikurangi retur pembelian) pada titik waktu ini.</summary>
     public decimal NetPurchases { get; set; }
@@ -48,7 +63,7 @@ public class TopProductDto
     /// <summary>Kuantitas bersih terjual (unit terjual dikurangi unit retur).</summary>
     public int NetQuantitySold { get; set; }
 
-    /// <summary>Total nominal pendapatan bersih dari produk ini.</summary>
+    /// <summary>Total nominal pendapatan bersih dari produk ini (penjualan − retur penjualan − modal [harga beli × qty bersih]).</summary>
     public decimal NetRevenue { get; set; }
 
     /// <summary>Persentase kontribusi terhadap penjualan kelompok produk terlaris (0 - 100%).</summary>
@@ -64,13 +79,13 @@ public class DashboardSummaryDto
     // 1. KPI Operasional (Dapat dilihat semua role)
     // ==========================================
 
-    /// <summary>Total penjualan bersih hari ini (penjualan dikurangi retur penjualan).</summary>
+    /// <summary>Total penjualan bersih hari ini (penjualan − retur penjualan − modal [harga beli × qty bersih]).</summary>
     public decimal TodayNetSales { get; set; }
 
     /// <summary>Jumlah transaksi nota penjualan hari ini.</summary>
     public int TodaySaleCount { get; set; }
 
-    /// <summary>Total penjualan bersih bulan berjalan (penjualan dikurangi retur penjualan).</summary>
+    /// <summary>Total penjualan bersih bulan berjalan (penjualan − retur penjualan − modal [harga beli × qty bersih]).</summary>
     public decimal MonthNetSales { get; set; }
 
     /// <summary>Jumlah transaksi nota penjualan bulan berjalan.</summary>
@@ -126,6 +141,12 @@ public class DashboardSummaryDto
     /// </summary>
     public bool CanViewFinancials { get; set; }
 
+    /// <summary>Saldo terkini akun Kas (1-1001); bernilai null jika CanViewFinancials false.</summary>
+    public decimal? CashBalance { get; set; }
+
+    /// <summary>Saldo terkini akun Bank (1-1002); bernilai null jika CanViewFinancials false.</summary>
+    public decimal? BankBalance { get; set; }
+
     /// <summary>Total saldo akun Kas (1-1001) dan Bank (1-1002).</summary>
     public decimal? CashAndBankBalance { get; set; }
 
@@ -145,6 +166,27 @@ public class DashboardSummaryDto
 
     /// <summary>Periode aktif yang digunakan pada grafik tren dan produk terlaris.</summary>
     public DashboardTrendPeriod TrendPeriod { get; set; } = DashboardTrendPeriod.Last7Days;
+
+    /// <summary>Total omzet penjualan kotor pada periode grafik terpilih.</summary>
+    public decimal PeriodGrossSales { get; set; }
+
+    /// <summary>Total nilai retur penjualan pada periode grafik terpilih.</summary>
+    public decimal PeriodSaleReturns { get; set; }
+
+    /// <summary>Total modal bersih barang terjual pada periode grafik terpilih.</summary>
+    public decimal PeriodNetSoldCost { get; set; }
+
+    /// <summary>Total penjualan bersih (omzet − retur − modal) pada periode grafik terpilih.</summary>
+    public decimal PeriodNetSales { get; set; }
+
+    /// <summary>Total nilai PO berstatus Received pada periode grafik terpilih.</summary>
+    public decimal PeriodGrossPurchases { get; set; }
+
+    /// <summary>Total nilai retur pembelian pada periode grafik terpilih.</summary>
+    public decimal PeriodPurchaseReturns { get; set; }
+
+    /// <summary>Total pembelian diterima bersih (PO diterima − retur beli) pada periode grafik terpilih.</summary>
+    public decimal PeriodNetPurchases { get; set; }
 
     /// <summary>Daftar titik data tren penjualan vs pembelian.</summary>
     public List<DashboardTrendPointDto> TrendPoints { get; set; } = new();

@@ -1,10 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using SIA.Application.Common.Constants;
+using SIA.Application.DTOs.Accounting;
 using SIA.Application.DTOs.Payments;
 using SIA.Domain.Entities.Purchasing;
 using SIA.Domain.Entities.Sales;
 using SIA.Domain.Enums;
+using SIA.Infrastructure.Data;
 using SIA.Infrastructure.Data.Seed;
 using SIA.Infrastructure.Identity;
 using SIA.Infrastructure.Services;
@@ -28,10 +30,10 @@ public class PaymentServiceTests : IDisposable
         return new PaymentService(context, user, numbers);
     }
 
-    private async Task<int> SeedUnpaidSaleAsync(decimal total = 1_000_000m, decimal paid = 0m)
+    private static async Task EnsureLedgerSeededAsync(AppDbContext context, decimal? minCashAndBankBalance = null)
     {
-        await using var context = _db.CreateContext();
         await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, 2026, NullLogger.Instance);
+        await MasterDataSeeder.SeedChartOfAccountsAsync(context, NullLogger.Instance);
 
         if (!await context.Users.AnyAsync(u => u.Id == "user-test"))
         {
@@ -43,6 +45,24 @@ public class PaymentServiceTests : IDisposable
                 FullName = "Kasir Uji",
             });
         }
+
+        if (minCashAndBankBalance is decimal targetBalance)
+        {
+            var cashAccounts = await context.Accounts
+                .Where(a => a.Code == AccountCodes.Cash || a.Code == AccountCodes.Bank)
+                .ToListAsync();
+            foreach (var acc in cashAccounts)
+            {
+                if (acc.Balance < targetBalance)
+                    acc.Balance = targetBalance;
+            }
+        }
+    }
+
+    private async Task<int> SeedUnpaidSaleAsync(decimal total = 1_000_000m, decimal paid = 0m)
+    {
+        await using var context = _db.CreateContext();
+        await EnsureLedgerSeededAsync(context);
 
         var customer = new Customer { Name = "Toko Maju" };
         context.Customers.Add(customer);
@@ -66,21 +86,10 @@ public class PaymentServiceTests : IDisposable
         return sale.Id;
     }
 
-    private async Task<int> SeedPurchaseOrderAsync(PurchaseOrderStatus status, decimal total = 2_000_000m, decimal paid = 0m)
+    private async Task<int> SeedPurchaseOrderAsync(PurchaseOrderStatus status, decimal total = 2_000_000m, decimal paid = 0m, decimal? cashAndBankBalance = null)
     {
         await using var context = _db.CreateContext();
-        await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, 2026, NullLogger.Instance);
-
-        if (!await context.Users.AnyAsync(u => u.Id == "user-test"))
-        {
-            context.Users.Add(new ApplicationUser
-            {
-                Id = "user-test",
-                UserName = "tester@sia.local",
-                Email = "tester@sia.local",
-                FullName = "Kasir Uji",
-            });
-        }
+        await EnsureLedgerSeededAsync(context, cashAndBankBalance ?? Math.Max(50_000_000m, total * 2));
 
         var supplier = new Supplier { Name = "PT Distributor Aki" };
         context.Suppliers.Add(supplier);
@@ -114,18 +123,7 @@ public class PaymentServiceTests : IDisposable
         PaymentMethod paymentMethod = PaymentMethod.Cash)
     {
         await using var context = _db.CreateContext();
-        await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, 2026, NullLogger.Instance);
-
-        if (!await context.Users.AnyAsync(u => u.Id == "user-test"))
-        {
-            context.Users.Add(new ApplicationUser
-            {
-                Id = "user-test",
-                UserName = "tester@sia.local",
-                FullName = "Kasir Uji",
-                Email = "tester@sia.local",
-            });
-        }
+        await EnsureLedgerSeededAsync(context);
 
         var customer = new Customer { Name = customerName };
         context.Customers.Add(customer);
@@ -159,18 +157,7 @@ public class PaymentServiceTests : IDisposable
         DateTime? dueDate = null)
     {
         await using var context = _db.CreateContext();
-        await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, 2026, NullLogger.Instance);
-
-        if (!await context.Users.AnyAsync(u => u.Id == "user-test"))
-        {
-            context.Users.Add(new ApplicationUser
-            {
-                Id = "user-test",
-                UserName = "tester@sia.local",
-                FullName = "Kasir Uji",
-                Email = "tester@sia.local",
-            });
-        }
+        await EnsureLedgerSeededAsync(context, Math.Max(50_000_000m, total * 2));
 
         var supplier = new Supplier { Name = supplierName };
         context.Suppliers.Add(supplier);
@@ -243,7 +230,17 @@ public class PaymentServiceTests : IDisposable
             Assert.Equal(1_000_000m, sale.PaidAmount);
             Assert.Equal(0m, sale.RemainingAmount);
             Assert.Equal(PaymentStatus.Paid, sale.PaymentStatus);
-            Assert.False(await context.JournalEntries.AnyAsync());
+
+            var journals = await context.JournalEntries.Include(j => j.Lines).ToListAsync();
+            Assert.Equal(2, journals.Count);
+            Assert.All(journals, j => Assert.Equal(j.Lines.Sum(l => l.Debit), j.Lines.Sum(l => l.Credit)));
+
+            var kas = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+            var bank = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Bank);
+            var penjualan = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Sales);
+            Assert.Equal(400_000m, kas.Balance);
+            Assert.Equal(600_000m, bank.Balance);
+            Assert.Equal(1_000_000m, penjualan.Balance);
         }
 
         var history = await CreateService(Roles.Viewer).GetByReferenceAsync(ReferenceType.Sale, saleId);
@@ -1003,10 +1000,10 @@ public class PaymentServiceTests : IDisposable
     }
 
     // -------------------------------------------------------------------------
-    // 15. DeleteAsync does not create or modify journal entries
+    // 15. DeleteAsync reverses automatic cash journal and restores balances
     // -------------------------------------------------------------------------
     [Fact]
-    public async Task DeleteAsync_TidakMembuatAtauMengubahJurnalUmum()
+    public async Task DeleteAsync_MembalikkanJurnalKasOtomatisDanMemulihkanSaldoAkun()
     {
         var saleId = await SeedUnpaidSaleAsync(total: 1_000_000m);
         var adminService = CreateService(Roles.Admin);
@@ -1019,21 +1016,29 @@ public class PaymentServiceTests : IDisposable
             PaymentMethod = PaymentMethod.Cash,
             Amount = 500_000m,
         });
-        Assert.True(payment.IsSuccess);
+        Assert.True(payment.IsSuccess, payment.Error);
 
         await using (var context = _db.CreateContext())
         {
-            Assert.False(await context.JournalEntries.AnyAsync());
+            Assert.Single(await context.JournalEntries.ToListAsync());
+            var kas = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+            var penjualan = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Sales);
+            Assert.Equal(500_000m, kas.Balance);
+            Assert.Equal(500_000m, penjualan.Balance);
         }
 
         var result = await adminService.DeleteAsync(payment.Value!.Id);
         Assert.True(result.IsSuccess, result.Error);
 
-        // Verifikasi sesudah delete tetap tidak ada jurnal umum
+        // Verifikasi sesudah delete jurnal ter-soft-delete dan saldo kembali 0
         await using (var context = _db.CreateContext())
         {
             Assert.False(await context.JournalEntries.AnyAsync());
             Assert.False(await context.JournalEntryLines.AnyAsync());
+            var kas = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+            var penjualan = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Sales);
+            Assert.Equal(0m, kas.Balance);
+            Assert.Equal(0m, penjualan.Balance);
         }
     }
 
@@ -1075,5 +1080,189 @@ public class PaymentServiceTests : IDisposable
         var unauthResult = await CreateService().GetAllAsync();
         Assert.True(unauthResult.IsFailure);
         Assert.Equal(ReadDenied, unauthResult.Error);
+    }
+
+    // -------------------------------------------------------------------------
+    // 17. Integrasi Saldo Kas & Bank pada Pembayaran Purchase Order & Penjualan
+    // -------------------------------------------------------------------------
+    [Fact]
+    public async Task Create_PembayaranPOTunaiDanTransfer_MemotongSaldoKasAtauBank_DanMenambahPersediaan()
+    {
+        var poId = await SeedPurchaseOrderAsync(PurchaseOrderStatus.Approved, total: 3_000_000m, cashAndBankBalance: 10_000_000m);
+        var staffService = CreateService(Roles.Staff);
+
+        var cashPay = await staffService.CreateAsync(new CreatePaymentDto
+        {
+            ReferenceType = ReferenceType.PurchaseOrder,
+            ReferenceId = poId,
+            PaymentDate = new DateTime(2026, 4, 5),
+            PaymentMethod = PaymentMethod.Cash,
+            Amount = 1_200_000m,
+        });
+        Assert.True(cashPay.IsSuccess, cashPay.Error);
+
+        var bankPay = await staffService.CreateAsync(new CreatePaymentDto
+        {
+            ReferenceType = ReferenceType.PurchaseOrder,
+            ReferenceId = poId,
+            PaymentDate = new DateTime(2026, 4, 6),
+            PaymentMethod = PaymentMethod.Transfer,
+            Amount = 1_800_000m,
+        });
+        Assert.True(bankPay.IsSuccess, bankPay.Error);
+
+        await using var context = _db.CreateContext();
+        var kas = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+        var bank = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Bank);
+        var inventory = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Inventory);
+
+        Assert.Equal(8_800_000m, kas.Balance);
+        Assert.Equal(8_200_000m, bank.Balance);
+        Assert.Equal(3_000_000m, inventory.Balance);
+
+        var journals = await context.JournalEntries.Include(j => j.Lines).ToListAsync();
+        Assert.Equal(2, journals.Count);
+        Assert.All(journals, j => Assert.Equal(j.Lines.Sum(l => l.Debit), j.Lines.Sum(l => l.Credit)));
+    }
+
+    [Fact]
+    public async Task Create_PembayaranPOMelebihiSaldoKasAtauBank_DitolakDanTidakMenyimpanPayment()
+    {
+        var poId = await SeedPurchaseOrderAsync(PurchaseOrderStatus.Approved, total: 2_000_000m, cashAndBankBalance: 500_000m);
+        var staffService = CreateService(Roles.Staff);
+
+        var cashFail = await staffService.CreateAsync(new CreatePaymentDto
+        {
+            ReferenceType = ReferenceType.PurchaseOrder,
+            ReferenceId = poId,
+            PaymentDate = new DateTime(2026, 4, 5),
+            PaymentMethod = PaymentMethod.Cash,
+            Amount = 1_000_000m,
+        });
+        Assert.True(cashFail.IsFailure);
+        Assert.Contains("tidak mencukupi", cashFail.Error!);
+
+        var bankFail = await staffService.CreateAsync(new CreatePaymentDto
+        {
+            ReferenceType = ReferenceType.PurchaseOrder,
+            ReferenceId = poId,
+            PaymentDate = new DateTime(2026, 4, 5),
+            PaymentMethod = PaymentMethod.Transfer,
+            Amount = 1_000_000m,
+        });
+        Assert.True(bankFail.IsFailure);
+        Assert.Contains("tidak mencukupi", bankFail.Error!);
+
+        await using var context = _db.CreateContext();
+        Assert.False(await context.Payments.AnyAsync());
+        Assert.False(await context.JournalEntries.AnyAsync());
+
+        var po = await context.PurchaseOrders.SingleAsync(p => p.Id == poId);
+        Assert.Equal(0m, po.PaidAmount);
+        Assert.Equal(2_000_000m, po.RemainingAmount);
+        Assert.Equal(PaymentStatus.Unpaid, po.PaymentStatus);
+
+        var kas = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+        var bank = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Bank);
+        Assert.Equal(500_000m, kas.Balance);
+        Assert.Equal(500_000m, bank.Balance);
+    }
+
+    [Fact]
+    public async Task Delete_PembayaranPO_MemulihkanSaldoKasBank_DanKonsistenDenganRecalculateBalances()
+    {
+        var poId = await SeedPurchaseOrderAsync(PurchaseOrderStatus.Approved, total: 2_000_000m, cashAndBankBalance: 0m);
+
+        int kasId;
+        int modalId;
+        await using (var setupCtx = _db.CreateContext())
+        {
+            kasId = (await setupCtx.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash)).Id;
+            modalId = (await setupCtx.Accounts.SingleAsync(a => a.Code == "3-1001")).Id;
+        }
+
+        // Setoran modal awal Rp 5.000.000 ke Kas lewat JournalService agar seimbang saat RecalculateBalancesAsync
+        var adminUser = TestUser.InRole(Roles.Admin);
+        await using (var jCtx = _db.CreateContext())
+        {
+            var journalService = new JournalService(jCtx, adminUser, new TransactionNumberService(jCtx, adminUser));
+            var modalRes = await journalService.CreateAsync(new CreateJournalEntryDto
+            {
+                TransactionDate = new DateTime(2026, 4, 1),
+                Description = "Setoran Modal Awal",
+                Lines = new List<CreateJournalEntryLineDto>
+                {
+                    new() { AccountId = kasId, Debit = 5_000_000m, Credit = 0m },
+                    new() { AccountId = modalId, Debit = 0m, Credit = 5_000_000m },
+                },
+            });
+            Assert.True(modalRes.IsSuccess, modalRes.Error);
+        }
+
+        // Bayar PO Rp 2.000.000 secara Tunai
+        var adminPaymentService = CreateService(Roles.Admin);
+        var payRes = await adminPaymentService.CreateAsync(new CreatePaymentDto
+        {
+            ReferenceType = ReferenceType.PurchaseOrder,
+            ReferenceId = poId,
+            PaymentDate = new DateTime(2026, 4, 5),
+            PaymentMethod = PaymentMethod.Cash,
+            Amount = 2_000_000m,
+        });
+        Assert.True(payRes.IsSuccess, payRes.Error);
+
+        await using (var accCtx = _db.CreateContext())
+        {
+            var accountService = new AccountService(accCtx, adminUser);
+            var recalc1 = await accountService.RecalculateBalancesAsync();
+            Assert.True(recalc1.IsSuccess);
+        }
+
+        await using (var checkCtx = _db.CreateContext())
+        {
+            var kas = await checkCtx.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+            var inv = await checkCtx.Accounts.SingleAsync(a => a.Code == AccountCodes.Inventory);
+            Assert.Equal(3_000_000m, kas.Balance);
+            Assert.Equal(2_000_000m, inv.Balance);
+        }
+
+        // Hapus pembayaran PO -> saldo Kas harus kembali Rp 5.000.000 dan Persediaan kembali Rp 0
+        var delRes = await adminPaymentService.DeleteAsync(payRes.Value!.Id);
+        Assert.True(delRes.IsSuccess, delRes.Error);
+
+        await using (var accCtx = _db.CreateContext())
+        {
+            var accountService = new AccountService(accCtx, adminUser);
+            var recalc2 = await accountService.RecalculateBalancesAsync();
+            Assert.True(recalc2.IsSuccess);
+        }
+
+        await using (var finalCtx = _db.CreateContext())
+        {
+            var kas = await finalCtx.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+            var inv = await finalCtx.Accounts.SingleAsync(a => a.Code == AccountCodes.Inventory);
+            Assert.Equal(5_000_000m, kas.Balance);
+            Assert.Equal(0m, inv.Balance);
+            Assert.Single(await finalCtx.JournalEntries.ToListAsync()); // hanya jurnal setoran modal awal
+        }
+    }
+
+    [Fact]
+    public async Task GetCashAndBankBalanceAsync_MengembalikanRincianSaldoUntukSemuaRoleLogin_DanMenolakAnonim()
+    {
+        await SeedPurchaseOrderAsync(PurchaseOrderStatus.Approved, total: 1_000_000m, cashAndBankBalance: 4_000_000m);
+
+        foreach (var role in new[] { Roles.Admin, Roles.Staff, Roles.Viewer })
+        {
+            var res = await CreateService(role).GetCashAndBankBalanceAsync();
+            Assert.True(res.IsSuccess, res.Error);
+            Assert.Equal(4_000_000m, res.Value!.CashBalance);
+            Assert.Equal(4_000_000m, res.Value.BankBalance);
+            Assert.Equal(8_000_000m, res.Value.TotalBalance);
+        }
+
+        var anonRes = await CreateService().GetCashAndBankBalanceAsync();
+        Assert.True(anonRes.IsFailure);
+        Assert.Equal(ReadDenied, anonRes.Error);
     }
 }

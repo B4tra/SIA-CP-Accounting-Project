@@ -57,6 +57,7 @@ public sealed class PaymentEmpiricalChallengerTests : IDisposable
     {
         await using var context = _db.CreateContext();
         await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, 2026, NullLogger.Instance);
+        await MasterDataSeeder.SeedChartOfAccountsAsync(context, NullLogger.Instance);
 
         if (!await context.Users.AnyAsync(u => u.Id == "user-test"))
         {
@@ -95,6 +96,13 @@ public sealed class PaymentEmpiricalChallengerTests : IDisposable
     {
         await using var context = _db.CreateContext();
         await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, 2026, NullLogger.Instance);
+        await MasterDataSeeder.SeedChartOfAccountsAsync(context, NullLogger.Instance);
+
+        var cashAccounts = await context.Accounts
+            .Where(a => a.Code == AccountCodes.Cash || a.Code == AccountCodes.Bank)
+            .ToListAsync();
+        foreach (var acc in cashAccounts)
+            acc.Balance = 50_000_000m;
 
         if (!await context.Users.AnyAsync(u => u.Id == "user-test"))
         {

@@ -42,6 +42,35 @@
             </MudPaper>
 
             <MudGrid Spacing="2">
+                <MudItem xs="12">
+                    @if (_balances is not null)
+                    {
+                        <MudPaper Outlined="true" Class="pa-3" Style="background-color: var(--mud-palette-background-gray);">
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary text-uppercase font-weight-bold d-block mb-1">
+                                Saldo Dana Perusahaan Saat Ini
+                            </MudText>
+                            <div class="d-flex flex-wrap justify-space-between gap-2">
+                                <MudText Typo="Typo.body2">
+                                    Kas (1-1001): <strong>@Display.Rupiah(_balances.CashBalance)</strong>
+                                </MudText>
+                                <MudText Typo="Typo.body2">
+                                    Bank (1-1002): <strong>@Display.Rupiah(_balances.BankBalance)</strong>
+                                </MudText>
+                            </div>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary mt-1 d-block">
+                                Sumber terpotong (@SelectedSourceLabel):
+                                <strong class="@(_model.Amount > SelectedSourceBalance ? "mud-error-text" : "")">@Display.Rupiah(SelectedSourceBalance)</strong>
+                            </MudText>
+                        </MudPaper>
+                        @if (_model.Amount > SelectedSourceBalance)
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-2">
+                                Saldo @SelectedSourceLabel (@Display.Rupiah(SelectedSourceBalance)) tidak mencukupi untuk pembayaran @Display.Rupiah(_model.Amount).
+                                Silakan isi saldo melalui Jurnal Umum atau pilih metode pembayaran lain.
+                            </MudAlert>
+                        }
+                    }
+                </MudItem>
                 <MudItem xs="12" sm="6">
                     <MudDatePicker Label="Tanggal pembayaran" @bind-Date="_paymentDate" DateFormat="dd/MM/yyyy"
                                    Variant="Variant.Outlined" Required="true" />
@@ -81,9 +110,24 @@
     [Parameter] public PurchaseOrderDto PurchaseOrder { get; set; } = new();
 
     private readonly CreatePaymentDto _model = new();
+    private CashAndBankBalanceDto? _balances;
     private DateTime? _paymentDate = DateTime.Today;
     private List<string> _errors = new();
     private bool _saving;
+
+    private decimal SelectedSourceBalance => _balances is null
+        ? 0m
+        : (_model.PaymentMethod == PaymentMethod.Transfer ? _balances.BankBalance : _balances.CashBalance);
+
+    private string SelectedSourceLabel =>
+        _model.PaymentMethod == PaymentMethod.Transfer ? "Bank (1-1002)" : "Kas (1-1001)";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var result = await PaymentService.GetCashAndBankBalanceAsync();
+        if (result.IsSuccess)
+            _balances = result.Value;
+    }
 
     protected override void OnParametersSet()
     {

@@ -277,7 +277,7 @@ else
                         </div>
                     }
 
-                    <div class="d-flex justify-space-between align-center">
+                    <div class="d-flex justify-space-between align-center mb-2">
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">Jatuh Tempo</MudText>
                         @if (_dueDate is not null && _dueDate.Value.Date < DateTime.Today && (!IsNew && _existingPo?.RemainingAmount > 0))
                         {
@@ -288,6 +288,18 @@ else
                             <MudText Typo="Typo.body2">@Display.Date(_dueDate)</MudText>
                         }
                     </div>
+
+                    @if (_balances is not null)
+                    {
+                        <MudDivider Class="my-2" />
+                        <div class="d-flex justify-space-between align-center">
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary">Saldo Kas &amp; Bank Saat Ini</MudText>
+                            <MudText Typo="Typo.caption">
+                                Kas (1-1001): <strong>@Display.Rupiah(_balances.CashBalance)</strong> •
+                                Bank (1-1002): <strong>@Display.Rupiah(_balances.BankBalance)</strong>
+                            </MudText>
+                        </div>
+                    }
                 </MudItem>
             </MudGrid>
 
@@ -358,9 +370,11 @@ else
     private IReadOnlyList<SupplierDto> _suppliers = Array.Empty<SupplierDto>();
     private IReadOnlyList<ProductDto> _products = Array.Empty<ProductDto>();
     private IReadOnlyList<PaymentDto> _payments = Array.Empty<PaymentDto>();
+    private CashAndBankBalanceDto? _balances;
 
     private DateTime? _orderDate = DateTime.Today;
     private DateTime? _dueDate;
+    private int? _loadedId;
     private List<string> _errors = new();
     private bool _loading = true;
     private bool _saving;
@@ -377,6 +391,25 @@ else
         _canApprove = (await AuthorizationService.AuthorizeAsync(state.User, Policies.ApprovePurchaseOrder)).Succeeded;
 
         await LoadMasterDataAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id)
+            return;
+
+        _loadedId = Id;
+        _existingPo = null;
+        _payments = Array.Empty<PaymentDto>();
+
+        if (IsNew)
+        {
+            _model.SupplierId = 0;
+            _model.Notes = null;
+            _model.DueDate = null;
+            _model.Details = new List<CreatePurchaseOrderDetailDto> { new() { Quantity = 1 } };
+        }
+
         await LoadPoDataAsync();
     }
 
@@ -389,6 +422,15 @@ else
         var productResult = await ProductService.GetAllAsync();
         if (productResult.IsSuccess)
             _products = productResult.Value!;
+
+        await RefreshCashBalancesAsync();
+    }
+
+    private async Task RefreshCashBalancesAsync()
+    {
+        var balanceResult = await PaymentService.GetCashAndBankBalanceAsync();
+        if (balanceResult.IsSuccess)
+            _balances = balanceResult.Value;
     }
 
     private async Task LoadPoDataAsync()
@@ -466,7 +508,7 @@ else
             if (result.IsSuccess)
             {
                 Snackbar.Add($"Draft PO {result.Value!.PONumber} berhasil disimpan.", Severity.Success);
-                Navigation.NavigateTo($"purchase-orders/{result.Value.Id}");
+                Navigation.NavigateTo("purchase-orders");
             }
             else
             {
@@ -489,7 +531,7 @@ else
             if (result.IsSuccess)
             {
                 Snackbar.Add($"Purchase Order {result.Value!.PONumber} berhasil diperbarui.", Severity.Success);
-                await LoadPoDataAsync();
+                Navigation.NavigateTo("purchase-orders");
             }
             else
             {
@@ -586,6 +628,7 @@ else
         if (result is { Canceled: false })
         {
             Snackbar.Add("Pembayaran berhasil dicatat.", Severity.Success);
+            await RefreshCashBalancesAsync();
             await LoadPoDataAsync();
         }
     }
