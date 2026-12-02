@@ -85,3 +85,11 @@ public class OutstandingFilterDto
     public ReferenceType? ReferenceType { get; set; }
     public bool OnlyOverdue { get; set; }
 }
+
+/// <summary>Ringkasan saldo akun Kas (1-1001) dan Bank (1-1002) saat ini.</summary>
+public class CashAndBankBalanceDto
+{
+    public decimal CashBalance { get; set; }
+    public decimal BankBalance { get; set; }
+    public decimal TotalBalance => CashBalance + BankBalance;
+}

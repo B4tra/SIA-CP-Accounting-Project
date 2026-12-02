@@ -17,8 +17,8 @@ namespace SIA.Infrastructure.Services;
 /// <summary>
 /// Penjualan. Baca: semua role. Buat: Admin, Staff.
 /// Membuat penjualan mengurangi stok dan menulis StockCard (Out) dalam satu transaksi database.
-/// Uang yang dibayar saat transaksi dicatat sebagai record Payment agar SUM(Payment) = PaidAmount.
-/// Jurnal TIDAK diposting otomatis.
+/// Uang yang dibayar saat transaksi dicatat sebagai record Payment agar SUM(Payment) = PaidAmount
+/// sekaligus memposting jurnal penerimaan kas (Debit 1-1001/1-1002, Kredit 4-1001).
 /// </summary>
 public class SaleService : ISaleService
 {
@@ -207,6 +207,24 @@ public class SaleService : ISaleService
                     Amount = dto.PaidAmount,
                     Notes = $"Pembayaran saat transaksi {invoiceNumber}",
                 });
+
+                var journalResult = await CashJournalHelper.PostSalePaymentJournalAsync(
+                    _context,
+                    _transactionNumbers,
+                    userId,
+                    invoiceNumber,
+                    paymentNumber,
+                    dto.SaleDate,
+                    dto.PaymentMethod,
+                    dto.PaidAmount,
+                    cancellationToken);
+
+                if (!journalResult.IsSuccess)
+                {
+                    await RollbackAsync(cancellationToken);
+                    return Result<SaleDto>.Failure(journalResult.Errors);
+                }
+
                 await _context.SaveChangesAsync(cancellationToken);
             }
 

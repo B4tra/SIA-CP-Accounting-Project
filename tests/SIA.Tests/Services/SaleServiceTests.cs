@@ -31,6 +31,7 @@ public class SaleServiceTests : IDisposable
         await using var context = _db.CreateContext();
 
         await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, 2026, NullLogger.Instance);
+        await MasterDataSeeder.SeedChartOfAccountsAsync(context, NullLogger.Instance);
 
         if (!await context.Users.AnyAsync(u => u.Id == "user-test"))
         {
@@ -124,8 +125,15 @@ public class SaleServiceTests : IDisposable
         Assert.Equal(sale.Id, payment.ReferenceId);
         Assert.Equal(1_750_000m, payment.Amount);
 
-        // Jurnal umum TIDAK boleh diposting otomatis
-        Assert.False(await context.JournalEntries.AnyAsync());
+        // Jurnal penerimaan kas otomatis terbentuk dan seimbang (Debit 1-1001 Kas, Kredit 4-1001 Penjualan)
+        var journal = Assert.Single(await context.JournalEntries.Include(j => j.Lines).ToListAsync());
+        Assert.Equal(1_750_000m, journal.Lines.Sum(l => l.Debit));
+        Assert.Equal(1_750_000m, journal.Lines.Sum(l => l.Credit));
+
+        var kas = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Cash);
+        var penjualan = await context.Accounts.SingleAsync(a => a.Code == AccountCodes.Sales);
+        Assert.Equal(1_750_000m, kas.Balance);
+        Assert.Equal(1_750_000m, penjualan.Balance);
     }
 
     [Fact]
@@ -182,6 +190,7 @@ public class SaleServiceTests : IDisposable
 
         await using var context = _db.CreateContext();
         Assert.False(await context.Payments.AnyAsync());
+        Assert.False(await context.JournalEntries.AnyAsync());
     }
 
     [Fact]

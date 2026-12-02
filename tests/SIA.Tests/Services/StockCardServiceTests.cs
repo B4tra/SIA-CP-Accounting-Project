@@ -596,6 +596,7 @@ public class StockCardServiceTests : IDisposable
         await using (var context = _db.CreateContext())
         {
             await MasterDataSeeder.SeedTransactionNumberConfigsAsync(context, today.Year, NullLogger.Instance);
+            await MasterDataSeeder.SeedChartOfAccountsAsync(context, NullLogger.Instance);
             context.Users.Add(new ApplicationUser
             {
                 Id = "user-test",

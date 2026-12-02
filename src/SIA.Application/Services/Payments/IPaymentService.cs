@@ -42,4 +42,10 @@ public interface IPaymentService
     /// pada transaksi referensi (Sale atau PurchaseOrder). Hanya diizinkan untuk Admin (RequireAdmin).
     /// </summary>
     Task<Result> DeleteAsync(int id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Mengambil saldo terkini akun Kas (1-1001) dan Bank (1-1002) untuk pemeriksaan ketersediaan dana pembayaran.
+    /// Memerlukan hak akses ViewAllData (Admin, Staff, Viewer).
+    /// </summary>
+    Task<Result<CashAndBankBalanceDto>> GetCashAndBankBalanceAsync(CancellationToken cancellationToken = default);
 }

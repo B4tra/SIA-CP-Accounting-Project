@@ -19,7 +19,7 @@ Acuan utama: `docs/implementation_plan.md`. Jika aturan ini bertentangan dengan 
 - `AuditLog` ditulis otomatis lewat EF Core `SaveChangesInterceptor`.
 - Nomor transaksi dibuat oleh `ITransactionNumberService` dengan format `{Prefix}-{Year}-{Seq:0000}` dan reset per tahun. Jangan membuat nomor secara manual di tempat lain.
 - Semua nilai uang bertipe `decimal`. Mata uang hanya Rupiah. Tanpa PPN dan tanpa multi-currency.
-- Jurnal umum DIINPUT MANUAL. Jangan pernah memposting jurnal otomatis dari penjualan, pembelian, atau pembayaran.
+- Jurnal umum untuk setoran modal, beban operasional, penyesuaian HPP, dan transaksi non-pembayaran diinput manual. Khusus pencatatan pembayaran Purchase Order dan pembayaran Penjualan otomatis memposting jurnal kas (`1-1001 Kas` untuk Tunai / `1-1002 Bank` untuk Transfer) serta memvalidasi kecukupan saldo saat pembayaran PO agar saldo Kas & Bank selalu sinkron dengan Bagan Akun dan Laporan Keuangan.
 - `Account.Balance` disimpan dan diperbarui saat jurnal diposting; sediakan fitur Rekalkulasi Saldo dari `SUM(JournalEntryLine)`.
 - Stok otomatis berubah dari penjualan (Out), pembelian saat status Received (In), retur penjualan (ReturnIn), dan retur pembelian (ReturnOut); setiap perubahan wajib menulis `StockCard`.
 - `Payment` bersifat polimorfik (`ReferenceType` + `ReferenceId`, tanpa FK); integritas divalidasi di `IPaymentService`. Setelah pembayaran, perbarui `PaidAmount`, `RemainingAmount`, dan `PaymentStatus` (Unpaid, PartiallyPaid, Paid) pada Sale/PurchaseOrder.

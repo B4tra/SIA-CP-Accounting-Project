@@ -269,3 +269,256 @@ h1:focus {
     color: var(--mud-palette-white);
     font-weight: 600;
 }
+
+/* ===== Grafik batang Tren Penjualan vs Pembelian ===== */
+.sia-period-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: .75rem;
+    margin-bottom: 1rem;
+}
+
+.sia-period-box {
+    padding: .75rem .9rem;
+    border-radius: var(--mud-default-borderradius);
+    background-color: var(--mud-palette-background-gray);
+    border: 1px solid var(--mud-palette-lines-default);
+}
+
+.sia-period-breakdown {
+    font-size: .72rem;
+    color: var(--mud-palette-text-secondary);
+    margin-top: .25rem;
+    line-height: 1.4;
+}
+
+.sia-bar-chart {
+    display: flex;
+    gap: .6rem;
+    padding-top: 1.5rem;
+    padding-bottom: 2rem;
+}
+
+.sia-bar-chart--dense {
+    padding-top: 3.25rem;
+}
+
+.sia-bar-chart-yaxis {
+    position: relative;
+    height: 260px;
+    min-width: 78px;
+    font-size: .75rem;
+    font-weight: 600;
+    color: var(--mud-palette-text-primary);
+}
+
+.sia-bar-chart-ytick {
+    position: absolute;
+    right: 0;
+    transform: translateY(50%);
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.sia-bar-chart-ytick--neg {
+    color: var(--mud-palette-error);
+}
+
+.sia-bar-chart-plot {
+    position: relative;
+    flex: 1;
+    height: 260px;
+    border-left: 1.5px solid var(--mud-palette-text-primary);
+}
+
+.sia-bar-gridline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top: 1px dashed var(--mud-palette-lines-default);
+    z-index: 1;
+}
+
+.sia-bar-gridline--zero {
+    border-top: 1.5px solid var(--mud-palette-text-primary);
+    z-index: 2;
+}
+
+.sia-bar-groups {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: stretch;
+    justify-content: space-around;
+    gap: 4px;
+    padding: 0 6px;
+    z-index: 3;
+}
+
+.sia-bar-group {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+}
+
+.sia-bar-pair {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    gap: 4px;
+    height: 100%;
+}
+
+.sia-bar-pair .mud-tooltip-root,
+.sia-bar-pair .mud-tooltip-root.mud-tooltip-inline {
+    position: relative;
+    height: 100%;
+    flex: 1;
+    max-width: 38px;
+    display: block;
+}
+
+.sia-bar-col {
+    position: relative;
+    width: 100%;
+    height: 100%;
+}
+
+.sia-bar-zone-pos {
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    overflow: visible;
+}
+
+.sia-bar-zone-neg {
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: center;
+    overflow: visible;
+}
+
+.sia-bar {
+    width: 100%;
+    min-height: 6px;
+    flex-shrink: 0;
+    border-radius: 4px 4px 0 0;
+    transition: height .3s ease;
+}
+
+.sia-bar-zero {
+    width: 100%;
+    height: 2px;
+    min-height: 2px;
+    flex-shrink: 0;
+    border-radius: 1px;
+    background-color: var(--mud-palette-lines-default);
+}
+
+.sia-bar-sales,
+.sia-legend-sales {
+    background-color: var(--mud-palette-success);
+}
+
+.sia-bar-purchases,
+.sia-legend-purchases {
+    background-color: var(--mud-palette-warning);
+}
+
+.sia-bar-negative,
+.sia-legend-negative {
+    background-color: var(--mud-palette-error);
+}
+
+.sia-bar-negative {
+    border-radius: 0 0 4px 4px;
+}
+
+.sia-bar-value {
+    font-size: .68rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--mud-palette-text-primary);
+    white-space: nowrap;
+    margin-bottom: 2px;
+}
+
+.sia-bar-value--negative {
+    color: var(--mud-palette-error);
+    margin-bottom: 0;
+    margin-top: 2px;
+}
+
+.sia-bar-chart--dense .sia-bar-value {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: .62rem;
+}
+
+.sia-bar-xlabel {
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    bottom: -1.65rem;
+    font-size: .72rem;
+    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--mud-palette-text-primary);
+}
+
+.sia-legend-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+}
+
+.sia-chart-tooltip {
+    min-width: 195px;
+    text-align: left;
+    padding: 2px 0;
+    color: var(--mud-palette-white);
+}
+
+.sia-chart-tooltip-title {
+    font-weight: 700;
+    margin-bottom: 4px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid color-mix(in srgb, var(--mud-palette-white) 25%, transparent);
+}
+
+.sia-chart-tooltip-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: .75rem;
+    opacity: .92;
+}
+
+.sia-chart-tooltip-total {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: .78rem;
+    font-weight: 700;
+    margin-top: 4px;
+    padding-top: 3px;
+    border-top: 1px solid color-mix(in srgb, var(--mud-palette-white) 25%, transparent);
+}

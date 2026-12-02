@@ -19,7 +19,8 @@ namespace SIA.Infrastructure.Services;
 /// Hapus: Admin (Policies.RequireAdmin).
 /// Referensi polimorfik (ReferenceType + ReferenceId, tanpa FK) divalidasi di sini; setelah pembayaran,
 /// PaidAmount, RemainingAmount, dan PaymentStatus pada dokumen sumber diperbarui.
-/// Jurnal TIDAK diposting otomatis.
+/// Pembayaran PO memvalidasi kecukupan saldo dan memposting jurnal kas (Debit 1-1004 / Kredit 1-1001 atau 1-1002);
+/// pembayaran Penjualan memposting jurnal penerimaan kas (Debit 1-1001 atau 1-1002 / Kredit 4-1001).
 /// </summary>
 public class PaymentService : IPaymentService
 {
@@ -130,10 +131,31 @@ public class PaymentService : IPaymentService
         return Result<IReadOnlyList<PaymentDto>>.Success(await ToDtosAsync(payments, cancellationToken));
     }
 
+    public async Task<Result<CashAndBankBalanceDto>> GetCashAndBankBalanceAsync(CancellationToken cancellationToken = default)
+    {
+        if (!ServiceGuard.Has(_currentUser, Policies.ViewAllData))
+            return Result<CashAndBankBalanceDto>.Failure(ServiceGuard.ReadDenied);
+
+        var accounts = await _context.Accounts.AsNoTracking()
+            .Where(a => a.Code == AccountCodes.Cash || a.Code == AccountCodes.Bank)
+            .Select(a => new { a.Code, a.Balance })
+            .ToListAsync(cancellationToken);
+
+        return Result<CashAndBankBalanceDto>.Success(new CashAndBankBalanceDto
+        {
+            CashBalance = accounts.Where(a => a.Code == AccountCodes.Cash).Sum(a => a.Balance),
+            BankBalance = accounts.Where(a => a.Code == AccountCodes.Bank).Sum(a => a.Balance),
+        });
+    }
+
     public async Task<Result<PaymentDto>> CreateAsync(CreatePaymentDto dto, CancellationToken cancellationToken = default)
     {
         if (!ServiceGuard.Has(_currentUser, Policies.ManageTransactions))
             return Result<PaymentDto>.Failure(ServiceGuard.WriteDenied);
+
+        var userId = _currentUser.UserId;
+        if (string.IsNullOrWhiteSpace(userId))
+            return Result<PaymentDto>.Failure("User yang sedang login tidak dikenali.");
 
         var errors = ServiceGuard.Validate(dto);
         if (errors.Count > 0)
@@ -182,6 +204,13 @@ public class PaymentService : IPaymentService
         if (dto.PaymentDate.Date < target.TransactionDate.Date)
             return Result<PaymentDto>.Failure("Tanggal pembayaran tidak boleh sebelum tanggal transaksi.");
 
+        if (dto.ReferenceType == ReferenceType.PurchaseOrder)
+        {
+            var fundsCheck = await CashJournalHelper.ValidateSufficientFundsAsync(_context, dto.PaymentMethod, dto.Amount, cancellationToken);
+            if (!fundsCheck.IsSuccess)
+                return Result<PaymentDto>.Failure(fundsCheck.Errors);
+        }
+
         var ownsTransaction = _context.Database.CurrentTransaction is null;
         if (ownsTransaction)
             await _context.Database.BeginTransactionAsync(cancellationToken);
@@ -204,11 +233,26 @@ public class PaymentService : IPaymentService
 
             target.ApplyPayment(dto.Amount);
 
+            var journalResult = dto.ReferenceType == ReferenceType.PurchaseOrder
+                ? await CashJournalHelper.PostPurchaseOrderPaymentJournalAsync(
+                    _context, _transactionNumbers, userId, target.Number, number, dto.PaymentDate, dto.PaymentMethod, dto.Amount, cancellationToken)
+                : await CashJournalHelper.PostSalePaymentJournalAsync(
+                    _context, _transactionNumbers, userId, target.Number, number, dto.PaymentDate, dto.PaymentMethod, dto.Amount, cancellationToken);
+
+            if (!journalResult.IsSuccess)
+            {
+                await RollbackAsync(ownsTransaction, cancellationToken);
+                return Result<PaymentDto>.Failure(journalResult.Errors);
+            }
+
             await _context.SaveChangesAsync(cancellationToken);
             if (ownsTransaction)
                 await _context.Database.CommitTransactionAsync(cancellationToken);
 
-            return Result<PaymentDto>.Success(ToDto(payment, target.Number, target.PartyName));
+            var dtoResult = ToDto(payment, target.Number, target.PartyName);
+            _context.ChangeTracker.Clear();
+
+            return Result<PaymentDto>.Success(dtoResult);
         }
         catch (InvalidOperationException ex)
         {
@@ -310,9 +354,9 @@ public class PaymentService : IPaymentService
     }
 
     /// <summary>
-    /// Menghapus pembayaran (soft delete) dan memulihkan PaidAmount, RemainingAmount, serta PaymentStatus
-    /// pada dokumen sumber (Sale atau PurchaseOrder) dalam transaksi atomik.
-    /// Khusus Admin (Policies.RequireAdmin). Tidak membuat jurnal otomatis.
+    /// Menghapus pembayaran (soft delete), memulihkan PaidAmount, RemainingAmount, serta PaymentStatus
+    /// pada dokumen sumber (Sale atau PurchaseOrder), dan membalikkan jurnal kas otomatis terkait dalam transaksi atomik.
+    /// Khusus Admin (Policies.RequireAdmin).
     /// </summary>
     public async Task<Result> DeleteAsync(int id, CancellationToken cancellationToken = default)
     {
@@ -354,10 +398,12 @@ public class PaymentService : IPaymentService
         {
             _context.Payments.Remove(payment); // Dikonversi menjadi soft delete oleh AppDbContext
             target.ReversePayment(payment.Amount);
+            await CashJournalHelper.ReversePaymentJournalAsync(_context, payment.PaymentNumber, cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             if (ownsTransaction)
                 await _context.Database.CommitTransactionAsync(cancellationToken);
+            _context.ChangeTracker.Clear();
 
             return Result.Success();
         }
