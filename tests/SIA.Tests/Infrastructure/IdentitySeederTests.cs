@@ -125,4 +125,86 @@ public class IdentitySeederTests
 
         Assert.Equal("Administrator", principal.FindFirstValue(AppUserClaimsPrincipalFactory.FullNameClaimType));
     }
+
+    [Theory]
+    [InlineData(null, Password)]
+    [InlineData("", Password)]
+    [InlineData("admin@toko.local", null)]
+    [InlineData("admin@toko.local", "")]
+    public async Task SeedBootstrapAdmin_DilewatiJikaEmailAtauPasswordKosong(string? email, string? password)
+    {
+        var userManager = CreateUserManager();
+
+        await IdentitySeeder.SeedBootstrapAdminAsync(
+            userManager.Object, email, password, "Admin Toko", NullLogger.Instance);
+
+        userManager.Verify(u => u.GetUsersInRoleAsync(It.IsAny<string>()), Times.Never);
+        userManager.Verify(u => u.CreateAsync(It.IsAny<ApplicationUser>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SeedBootstrapAdmin_DilewatiJikaSudahAdaAdmin()
+    {
+        var userManager = CreateUserManager();
+        userManager.Setup(u => u.GetUsersInRoleAsync(Roles.Admin))
+            .ReturnsAsync(new List<ApplicationUser> { new() { Email = "existing@toko.local" } });
+
+        await IdentitySeeder.SeedBootstrapAdminAsync(
+            userManager.Object, "baru@toko.local", Password, "Admin Baru", NullLogger.Instance);
+
+        userManager.Verify(u => u.FindByEmailAsync(It.IsAny<string>()), Times.Never);
+        userManager.Verify(u => u.CreateAsync(It.IsAny<ApplicationUser>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SeedBootstrapAdmin_MembuatAdminPertama_JikaBelumAdaAdmin()
+    {
+        var userManager = CreateUserManager();
+        userManager.Setup(u => u.GetUsersInRoleAsync(Roles.Admin))
+            .ReturnsAsync(new List<ApplicationUser>());
+        userManager.Setup(u => u.FindByEmailAsync("owner@toko.local")).ReturnsAsync((ApplicationUser?)null);
+        userManager.Setup(u => u.CreateAsync(It.IsAny<ApplicationUser>(), Password)).ReturnsAsync(IdentityResult.Success);
+        userManager.Setup(u => u.IsInRoleAsync(It.IsAny<ApplicationUser>(), Roles.Admin)).ReturnsAsync(false);
+        userManager.Setup(u => u.AddToRoleAsync(It.IsAny<ApplicationUser>(), Roles.Admin)).ReturnsAsync(IdentityResult.Success);
+
+        await IdentitySeeder.SeedBootstrapAdminAsync(
+            userManager.Object, "owner@toko.local", Password, "Pemilik Toko", NullLogger.Instance);
+
+        userManager.Verify(u => u.CreateAsync(
+            It.Is<ApplicationUser>(x =>
+                x.Email == "owner@toko.local" &&
+                x.UserName == "owner@toko.local" &&
+                x.FullName == "Pemilik Toko" &&
+                x.IsActive &&
+                x.EmailConfirmed),
+            Password), Times.Once);
+        userManager.Verify(u => u.AddToRoleAsync(
+            It.Is<ApplicationUser>(x => x.Email == "owner@toko.local"), Roles.Admin), Times.Once);
+    }
+
+    [Fact]
+    public async Task SeedBootstrapAdmin_MenambahkanRoleAdmin_JikaUserSudahAdaTanpaRoleAdmin()
+    {
+        var existingUser = new ApplicationUser
+        {
+            Email = "owner@toko.local",
+            UserName = "owner@toko.local",
+            IsActive = false,
+        };
+        var userManager = CreateUserManager();
+        userManager.Setup(u => u.GetUsersInRoleAsync(Roles.Admin))
+            .ReturnsAsync(new List<ApplicationUser>());
+        userManager.Setup(u => u.FindByEmailAsync("owner@toko.local")).ReturnsAsync(existingUser);
+        userManager.Setup(u => u.UpdateAsync(existingUser)).ReturnsAsync(IdentityResult.Success);
+        userManager.Setup(u => u.IsInRoleAsync(existingUser, Roles.Admin)).ReturnsAsync(false);
+        userManager.Setup(u => u.AddToRoleAsync(existingUser, Roles.Admin)).ReturnsAsync(IdentityResult.Success);
+
+        await IdentitySeeder.SeedBootstrapAdminAsync(
+            userManager.Object, "owner@toko.local", Password, null, NullLogger.Instance);
+
+        Assert.True(existingUser.IsActive);
+        userManager.Verify(u => u.CreateAsync(It.IsAny<ApplicationUser>(), It.IsAny<string>()), Times.Never);
+        userManager.Verify(u => u.UpdateAsync(existingUser), Times.Once);
+        userManager.Verify(u => u.AddToRoleAsync(existingUser, Roles.Admin), Times.Once);
+    }
 }

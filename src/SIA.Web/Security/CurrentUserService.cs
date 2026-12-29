@@ -26,7 +26,9 @@ public sealed class CurrentUserService : ICurrentUserService
 
     public bool IsAuthenticated => Principal?.Identity?.IsAuthenticated == true;
 
-    public string? IpAddress => _httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
+    public string? IpAddress =>
+        _httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString()
+        ?? _circuitUserAccessor.IpAddress;
 
     public bool IsInRole(string role) => Principal?.IsInRole(role) == true;
 }

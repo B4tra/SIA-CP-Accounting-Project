@@ -9,4 +9,5 @@ namespace SIA.Web.Security;
 public sealed class CircuitUserAccessor
 {
     public ClaimsPrincipal? User { get; set; }
+    public string? IpAddress { get; set; }
 }

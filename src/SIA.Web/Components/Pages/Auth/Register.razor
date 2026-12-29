@@ -1,0 +1,112 @@
+@page "/register"
+@layout EmptyLayout
+@using Microsoft.AspNetCore.Identity
+@using SIA.Application.Common.Constants
+@using SIA.Application.DTOs.System
+@using SIA.Application.Services.System
+@using SIA.Infrastructure.Identity
+@inject IRegistrationService RegistrationService
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject NavigationManager Navigation
+@inject ILogger<Register> Logger
+
+<PageTitle>Daftar Akun - SIA</PageTitle>
+
+<div class="sia-auth-card">
+    <div class="sia-auth-brand">
+        <MudIcon Icon="@Icons.Material.Outlined.Bolt" Class="sia-auth-brand-icon" />
+        <span>SIA</span>
+    </div>
+    <h1 class="sia-auth-title">Buat akun baru</h1>
+    <p class="sia-auth-subtitle">Sistem Informasi Akuntansi — Toko Aki &amp; Baterai Kendaraan</p>
+
+    @if (_errors.Count > 0)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-4">
+            @foreach (var error in _errors)
+            {
+                <div>@error</div>
+            }
+        </MudAlert>
+    }
+
+    <EditForm Model="Input" method="post" OnValidSubmit="RegisterAsync" FormName="register" class="sia-auth-form">
+        <DataAnnotationsValidator />
+
+        <div class="sia-field">
+            <label for="fullName">Nama lengkap</label>
+            <InputText id="fullName" @bind-Value="Input.FullName" class="sia-input" autocomplete="name"
+                       placeholder="Masukkan nama lengkap" />
+            <ValidationMessage For="() => Input.FullName" />
+        </div>
+
+        <div class="sia-field">
+            <label for="email">Email</label>
+            <InputText id="email" @bind-Value="Input.Email" class="sia-input" autocomplete="email"
+                       placeholder="nama@sia.local" />
+            <ValidationMessage For="() => Input.Email" />
+        </div>
+
+        <div class="sia-field">
+            <label for="role">Role akun</label>
+            <InputSelect id="role" @bind-Value="Input.Role" class="sia-input">
+                <option value="@Roles.Admin">Admin (Pemilik / Akses Penuh)</option>
+                <option value="@Roles.Staff">Staff (Kasir / Penjualan &amp; Stok)</option>
+                <option value="@Roles.Viewer">Viewer (Akuntan / Jurnal &amp; Laporan)</option>
+            </InputSelect>
+            <ValidationMessage For="() => Input.Role" />
+        </div>
+
+        <div class="sia-field">
+            <label for="password">Kata sandi</label>
+            <InputText id="password" type="password" @bind-Value="Input.Password" class="sia-input"
+                       autocomplete="new-password" />
+            <small class="mud-text-secondary">Minimal 8 karakter (huruf besar, huruf kecil, dan angka).</small>
+            <ValidationMessage For="() => Input.Password" />
+        </div>
+
+        <div class="sia-field">
+            <label for="confirmPassword">Konfirmasi kata sandi</label>
+            <InputText id="confirmPassword" type="password" @bind-Value="Input.ConfirmPassword" class="sia-input"
+                       autocomplete="new-password" />
+            <ValidationMessage For="() => Input.ConfirmPassword" />
+        </div>
+
+        <button type="submit" class="sia-btn-primary">Daftar</button>
+    </EditForm>
+
+    <div class="mt-4 text-center">
+        <MudText Typo="Typo.body2">
+            Sudah punya akun? <a href="/login">Masuk di sini</a>
+        </MudText>
+    </div>
+</div>
+
+@code {
+    private readonly List<string> _errors = new();
+
+    [SupplyParameterFromForm]
+    private RegisterAccountDto Input { get; set; } = new();
+
+    private async Task RegisterAsync()
+    {
+        _errors.Clear();
+
+        var result = await RegistrationService.RegisterAsync(Input);
+        if (!result.IsSuccess)
+        {
+            _errors.AddRange(result.Errors);
+            return;
+        }
+
+        var user = await UserManager.FindByIdAsync(result.Value!.Id);
+        if (user is not null)
+        {
+            await SignInManager.SignInAsync(user, isPersistent: false);
+            Logger.LogInformation("Pengguna baru {Email} berhasil mendaftar sebagai {Role}.", user.Email, result.Value.Role);
+        }
+
+        Navigation.NavigateTo("/", forceLoad: true);
+    }
+}

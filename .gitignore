@@ -485,3 +485,10 @@ $RECYCLE.BIN/
 
 # Agent workspace directories
 .agents/
+
+# Deployment environment & database backups
+deploy/.env
+**/.env.*
+!.env.example
+!deploy/.env.example
+deploy/backups/

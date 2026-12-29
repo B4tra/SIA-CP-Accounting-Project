@@ -1,0 +1,171 @@
+name: CD
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  verify:
+    name: Verify Build & Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore SIA.sln
+
+      - name: Build (Release)
+        run: dotnet build SIA.sln --configuration Release --no-restore
+
+      - name: Test (Release)
+        run: dotnet test SIA.sln --configuration Release --no-build --verbosity normal
+
+  build-and-push:
+    name: Build & Push Docker Image
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      image_tag: ${{ steps.meta.outputs.sha_tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Lowercase Image Name & Tag
+        id: meta
+        run: |
+          IMAGE_LOWER=$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          echo "image=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & Push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.sha_tag }}
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to VPS
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check VPS Secrets
+        id: check
+        run: |
+          if [ -z "${{ secrets.VPS_HOST }}" ] || [ -z "${{ secrets.VPS_USER }}" ] || [ -z "${{ secrets.VPS_SSH_KEY }}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "VPS secrets belum dikonfigurasi pada Environment 'production'. Tahap deploy SSH dilewati."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync Deploy Files to VPS
+        if: steps.check.outputs.configured == 'true'
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "deploy/docker-compose.prod.yml,deploy/Caddyfile,deploy/scripts/*.sh"
+          target: "/opt/sia"
+          strip_components: 1
+
+      - name: Rollout & Healthcheck on VPS
+        if: steps.check.outputs.configured == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -eu
+            cd /opt/sia
+            chmod +x scripts/*.sh
+
+            if [ ! -f .env ]; then
+              echo "ERROR: File /opt/sia/.env belum dibuat di VPS." >&2
+              exit 1
+            fi
+
+            set -a
+            . ./.env
+            set +a
+
+            PREV_TAG="$(docker inspect -f '{{.Config.Image}}' sia-web 2>/dev/null | awk -F: '{print $NF}' || true)"
+
+            # Pre-deploy backup jika MySQL sudah berjalan
+            if docker ps --format '{{.Names}}' | grep -q '^sia-mysql$'; then
+              docker compose -f docker-compose.prod.yml run --rm --no-deps mysql-backup /bin/sh /scripts/backup.sh || true
+            fi
+
+            if [ -n "${{ secrets.GHCR_PAT }}" ]; then
+              echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            fi
+
+            export IMAGE_TAG="${{ needs.build-and-push.outputs.image_tag }}"
+            docker compose -f docker-compose.prod.yml pull sia-web
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+
+            echo "Menunggu healthcheck sia-web..."
+            HEALTHY=0
+            for i in $(seq 1 20); do
+              STATUS="$(docker inspect -f '{{.State.Health.Status}}' sia-web 2>/dev/null || echo 'starting')"
+              if [ "$STATUS" = "healthy" ]; then
+                HEALTHY=1
+                break
+              fi
+              sleep 3
+            done
+
+            if [ "$HEALTHY" -ne 1 ]; then
+              echo "ERROR: sia-web gagal sehat setelah deploy. Menampilkan log terakhir:" >&2
+              docker compose -f docker-compose.prod.yml logs --tail=50 sia-web >&2
+              if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
+                echo "Melakukan rollback otomatis ke tag ${PREV_TAG}..." >&2
+                export IMAGE_TAG="$PREV_TAG"
+                docker compose -f docker-compose.prod.yml up -d sia-web
+              fi
+              exit 1
+            fi
+
+            docker image prune -f >/dev/null 2>&1 || true
+            echo "Deploy berhasil dengan tag ${IMAGE_TAG}."

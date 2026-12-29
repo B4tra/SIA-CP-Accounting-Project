@@ -71,9 +71,11 @@ public static class DependencyInjection
         services.AddScoped<IFinancialReportService, FinancialReportService>();
         services.AddScoped<IDashboardService, DashboardService>();
 
-        // Service aplikasi (Tahap Admin)
+        // Service aplikasi (Tahap Admin & Infrastruktur)
         services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<IUserService, UserService>();
+        services.AddScoped<IRegistrationService, RegistrationService>();
+        services.AddScoped<IDatabaseHealthService, DatabaseHealthService>();
 
         // Identity: user, role, store EF Core. SignInManager & cookie didaftarkan di layer Web.
         services.AddIdentityCore<ApplicationUser>(options =>

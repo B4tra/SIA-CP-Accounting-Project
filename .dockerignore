@@ -1,0 +1,17 @@
+**/bin
+**/obj
+.git
+.github
+.vs
+.vscode
+tests
+docs
+Assets
+deploy/backups
+*.docx
+*.pptx
+**/.env
+**/.env.*
+!.env.example
+!deploy/.env.example
+artifacts

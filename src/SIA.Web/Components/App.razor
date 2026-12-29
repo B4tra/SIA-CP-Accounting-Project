@@ -26,7 +26,7 @@
 @code {
     // Halaman autentikasi dirender static SSR (butuh HttpContext untuk menulis cookie);
     // halaman lain interaktif (Blazor Server).
-    private static readonly string[] StaticPaths = { "/login", "/access-denied" };
+    private static readonly string[] StaticPaths = { "/login", "/register", "/access-denied", "/Error" };
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
