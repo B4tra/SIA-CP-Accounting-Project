@@ -192,6 +192,36 @@ h1:focus {
     border-color: var(--mud-palette-text-primary);
 }
 
+.sia-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.sia-input-wrap .sia-input {
+    padding-right: 2.75rem;
+}
+
+.sia-password-toggle {
+    position: absolute;
+    right: .5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-secondary);
+    cursor: pointer;
+    border-radius: var(--mud-default-borderradius);
+}
+
+.sia-password-toggle:hover {
+    color: var(--mud-palette-text-primary);
+}
+
 .sia-checkbox {
     display: flex;
     align-items: center;

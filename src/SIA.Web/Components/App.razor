@@ -19,6 +19,22 @@
     <Routes @rendermode="RenderModeForPage" />
     <script src="_framework/blazor.web.js"></script>
     <script src="_content/MudBlazor/MudBlazor.min.js"></script>
+    <script>
+        window.siaTogglePassword = function (btn) {
+            var input = btn.previousElementSibling;
+            if (!input) return;
+            var isHidden = input.type === 'password';
+            input.type = isHidden ? 'text' : 'password';
+            btn.setAttribute('aria-pressed', isHidden ? 'true' : 'false');
+            btn.setAttribute('aria-label', isHidden ? 'Sembunyikan teks' : 'Tampilkan teks');
+            var eyeOpen = btn.querySelector('.sia-eye-open');
+            var eyeOff = btn.querySelector('.sia-eye-off');
+            if (eyeOpen && eyeOff) {
+                eyeOpen.style.display = isHidden ? 'none' : 'block';
+                eyeOff.style.display = isHidden ? 'block' : 'none';
+            }
+        };
+    </script>
 </body>
 
 </html>

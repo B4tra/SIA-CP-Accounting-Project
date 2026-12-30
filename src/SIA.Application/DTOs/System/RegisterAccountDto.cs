@@ -28,4 +28,8 @@ public class RegisterAccountDto
     [Required(ErrorMessage = "Konfirmasi kata sandi wajib diisi.")]
     [Compare(nameof(Password), ErrorMessage = "Konfirmasi kata sandi tidak cocok.")]
     public string ConfirmPassword { get; set; } = string.Empty;
+
+    [Required(ErrorMessage = "Kode registrasi wajib diisi.")]
+    [StringLength(128, ErrorMessage = "Kode registrasi maksimal 128 karakter.")]
+    public string RegistrationKey { get; set; } = string.Empty;
 }

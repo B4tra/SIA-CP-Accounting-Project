@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
 using SIA.Application.Common.Constants;
 using SIA.Application.Common.Interfaces;
 using SIA.Application.Common.Models;
@@ -15,15 +18,20 @@ namespace SIA.Infrastructure.Services;
 /// </summary>
 public class RegistrationService : IRegistrationService
 {
+    public const string SecretKeyConfigKey = "Registration:SecretKey";
+
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IAuditService _auditService;
+    private readonly IConfiguration _configuration;
 
     public RegistrationService(
         UserManager<ApplicationUser> userManager,
-        IAuditService auditService)
+        IAuditService auditService,
+        IConfiguration configuration)
     {
         _userManager = userManager;
         _auditService = auditService;
+        _configuration = configuration;
     }
 
     public async Task<Result<UserDto>> RegisterAsync(
@@ -33,6 +41,16 @@ public class RegistrationService : IRegistrationService
         var errors = ServiceGuard.Validate(dto).ToList();
         if (errors.Count > 0)
             return Result<UserDto>.Failure(errors);
+
+        var expectedKey = _configuration[SecretKeyConfigKey]?.Trim();
+        if (string.IsNullOrEmpty(expectedKey))
+            return Result<UserDto>.Failure("Registrasi mandiri sedang dinonaktifkan. Hubungi Admin untuk pembuatan akun.");
+
+        var providedKey = dto.RegistrationKey?.Trim() ?? string.Empty;
+        var expectedBytes = Encoding.UTF8.GetBytes(expectedKey);
+        var providedBytes = Encoding.UTF8.GetBytes(providedKey);
+        if (!CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes))
+            return Result<UserDto>.Failure("Kode registrasi tidak valid.");
 
         var role = dto.Role?.Trim() ?? string.Empty;
         if (!Roles.All.Contains(role))

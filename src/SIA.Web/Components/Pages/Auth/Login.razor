@@ -35,8 +35,11 @@
 
         <div class="sia-field">
             <label for="password">Kata sandi</label>
-            <InputText id="password" type="password" @bind-Value="Input.Password" class="sia-input"
-                       autocomplete="current-password" />
+            <div class="sia-input-wrap">
+                <InputText id="password" type="password" @bind-Value="Input.Password" class="sia-input"
+                           autocomplete="current-password" />
+                <PasswordToggleButton />
+            </div>
             <ValidationMessage For="() => Input.Password" />
         </div>
 

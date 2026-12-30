@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SIA.Application.Common.Constants;
@@ -14,6 +15,8 @@ namespace SIA.Tests.Services;
 
 public class RegistrationServiceTests : IDisposable
 {
+    private const string ValidRegistrationKey = "RahasiaPemilik123";
+
     private readonly SqliteTestDatabase _db = new();
     private readonly Mock<IAuditService> _auditMock = new();
     private readonly ServiceProvider _sp;
@@ -49,7 +52,14 @@ public class RegistrationServiceTests : IDisposable
             _roleManager.CreateAsync(new IdentityRole(role)).GetAwaiter().GetResult();
         }
 
-        _sut = new RegistrationService(_userManager, _auditMock.Object);
+        _sut = CreateService(ValidRegistrationKey);
+    }
+
+    private RegistrationService CreateService(string? configuredKey)
+    {
+        var configMock = new Mock<IConfiguration>();
+        configMock.Setup(c => c[RegistrationService.SecretKeyConfigKey]).Returns(configuredKey);
+        return new RegistrationService(_userManager, _auditMock.Object, configMock.Object);
     }
 
     public void Dispose()
@@ -71,6 +81,7 @@ public class RegistrationServiceTests : IDisposable
             Role = role,
             Password = "Password123",
             ConfirmPassword = "Password123",
+            RegistrationKey = ValidRegistrationKey,
         };
 
         var result = await _sut.RegisterAsync(dto);
@@ -100,6 +111,7 @@ public class RegistrationServiceTests : IDisposable
             Role = "SuperUser",
             Password = "Password123",
             ConfirmPassword = "Password123",
+            RegistrationKey = ValidRegistrationKey,
         };
 
         var result = await _sut.RegisterAsync(dto);
@@ -119,6 +131,7 @@ public class RegistrationServiceTests : IDisposable
             Role = Roles.Staff,
             Password = "Password123",
             ConfirmPassword = "Password123",
+            RegistrationKey = ValidRegistrationKey,
         };
         var firstResult = await _sut.RegisterAsync(first);
         Assert.True(firstResult.IsSuccess);
@@ -130,6 +143,7 @@ public class RegistrationServiceTests : IDisposable
             Role = Roles.Viewer,
             Password = "Password123",
             ConfirmPassword = "Password123",
+            RegistrationKey = ValidRegistrationKey,
         };
         var secondResult = await _sut.RegisterAsync(second);
 
@@ -147,11 +161,53 @@ public class RegistrationServiceTests : IDisposable
             Role = Roles.Viewer,
             Password = "password",
             ConfirmPassword = "password",
+            RegistrationKey = ValidRegistrationKey,
         };
 
         var result = await _sut.RegisterAsync(dto);
 
         Assert.False(result.IsSuccess);
+        Assert.Null(await _userManager.FindByEmailAsync(dto.Email));
+    }
+
+    [Fact]
+    public async Task RegisterAsync_WrongRegistrationKey_ReturnsFailureAndDoesNotCreateUser()
+    {
+        var dto = new RegisterAccountDto
+        {
+            FullName = "Pengguna Asing",
+            Email = "asing@sia.local",
+            Role = Roles.Admin,
+            Password = "Password123",
+            ConfirmPassword = "Password123",
+            RegistrationKey = "KunciSalah",
+        };
+
+        var result = await _sut.RegisterAsync(dto);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("Kode registrasi tidak valid", result.Error);
+        Assert.Null(await _userManager.FindByEmailAsync(dto.Email));
+    }
+
+    [Fact]
+    public async Task RegisterAsync_MissingConfiguredSecretKey_ReturnsDisabledFailure()
+    {
+        var disabledSut = CreateService(null);
+        var dto = new RegisterAccountDto
+        {
+            FullName = "Pengguna Baru",
+            Email = "nonaktif@sia.local",
+            Role = Roles.Staff,
+            Password = "Password123",
+            ConfirmPassword = "Password123",
+            RegistrationKey = ValidRegistrationKey,
+        };
+
+        var result = await disabledSut.RegisterAsync(dto);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("dinonaktifkan", result.Error);
         Assert.Null(await _userManager.FindByEmailAsync(dto.Email));
     }
 }

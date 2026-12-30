@@ -41,6 +41,7 @@ services:
       Seed__AdminFullName: ${SEED_ADMIN_FULLNAME:-Administrator Toko}
       Seed__AdminPassword: ${SEED_ADMIN_PASSWORD:-}
       Seed__EnableDemoUsers: ${SEED_ENABLE_DEMO_USERS:-false}
+      Registration__SecretKey: ${REGISTRATION_SECRET_KEY:-}
     volumes:
       - sia_dpkeys:/var/lib/sia/dataprotection-keys
     networks:
