@@ -1,0 +1,99 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: sia-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      TZ: Asia/Jakarta
+    volumes:
+      - sia_mysql_data:/var/lib/mysql
+    networks:
+      - sia_internal
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  sia-web:
+    image: sia-web:local
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: sia-web
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TZ: Asia/Jakarta
+      ConnectionStrings__DefaultConnection: "Server=mysql;Port=3306;Database=${MYSQL_DATABASE};User=${MYSQL_USER};Password=${MYSQL_PASSWORD};"
+      Database__AutoMigrateOnStartup: "true"
+      ReverseProxy__Enabled: "true"
+      DataProtection__KeysPath: "/var/lib/sia/dataprotection-keys"
+      Seed__AdminEmail: ${SEED_ADMIN_EMAIL:-}
+      Seed__AdminFullName: ${SEED_ADMIN_FULLNAME:-Administrator Toko}
+      Seed__AdminPassword: ${SEED_ADMIN_PASSWORD:-}
+      Seed__EnableDemoUsers: ${SEED_ENABLE_DEMO_USERS:-false}
+    volumes:
+      - sia_dpkeys:/var/lib/sia/dataprotection-keys
+    networks:
+      - sia_internal
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: sia-cloudflared
+    restart: unless-stopped
+    depends_on:
+      sia-web:
+        condition: service_healthy
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      - sia_internal
+
+  mysql-backup:
+    image: mysql:8.0
+    container_name: sia-db-backup
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      TZ: Asia/Jakarta
+    volumes:
+      - ./backups:/backups
+      - ./scripts:/scripts:ro
+    networks:
+      - sia_internal
+    entrypoint: ["/bin/sh", "/scripts/backup-loop.sh"]
+
+volumes:
+  sia_mysql_data:
+  sia_dpkeys:
+
+networks:
+  sia_internal:
+    driver: bridge

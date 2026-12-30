@@ -488,7 +488,9 @@ $RECYCLE.BIN/
 
 # Deployment environment & database backups
 deploy/.env
+deploy/.env.laptop
 **/.env.*
 !.env.example
 !deploy/.env.example
+!deploy/.env.laptop.example
 deploy/backups/
